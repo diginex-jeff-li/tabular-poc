@@ -9,13 +9,19 @@ import { draftFields, needsReview } from 'utils/draftRow';
 import { parseTsv } from 'utils/gridClipboard';
 import { checkReadyRows, emailKey } from 'utils/readyRows';
 import { shallowRef, watch } from 'vue';
-import type { InviteField, InviteVocabulary, TakenEmail } from 'contracts';
+import type {
+  InviteDraftRow,
+  InviteField,
+  InviteVocabulary,
+  TakenEmail,
+} from 'contracts';
 import type {
   ColumnMapping,
   TableMapping,
   UnmappedTable,
 } from 'utils/columnMapping';
 import type { GridApi, GridSaveError, GridSaveResponse } from 'utils/gridApi';
+import type { SendOutcome } from 'utils/inviteApi';
 import type { EmailLookup, InviteRowStatus } from 'utils/readyRows';
 import type { ShallowRef } from 'vue';
 
@@ -57,7 +63,10 @@ import type { ShallowRef } from 'vue';
  *   changed: a value outside the new scope makes its row not ready
  * - a paste without headers is split by the template's columns, whatever
  *   columns the grid shows
- * - Send passes only when every row is ready
+ * - Send takes one fixed batch, the rows the grid hands over when it starts
+ *   (its unsent rows): only that batch is checked and posted, and only when
+ *   every row of it is ready, so edits made while it waits stay unsent; the
+ *   server checks again and stores all of it or none
  */
 
 export type DraftRowView = { id: string } & Record<
@@ -130,6 +139,11 @@ export interface InviteDraftStore {
 
 /** The server's lookup: which of these emails (at most 2,000) are taken. */
 export type LookupTaken = (emails: Array<string>) => Promise<Array<TakenEmail>>;
+
+/** Posts one batch of rows to the server, as the profile Send started with. */
+export type PostInvitations = (
+  rows: Array<InviteDraftRow>,
+) => Promise<SendOutcome>;
 
 const LOOKUP_LIMIT = 2000;
 
@@ -521,13 +535,73 @@ export function createInviteDraft(
     held.value = null;
   }
 
-  /** Send gate: every row must be ready. Nothing is sent (prototype). */
-  async function send(): Promise<GridSaveResponse> {
-    const blocking = await settle();
-    const count = grid()?.getRows().length ?? 0;
-    return blocking.length > 0
-      ? { errors: blocking, saved: 0 }
-      : { errors: [], saved: count };
+  /**
+   * Send: `rows` is the batch the grid took when Send started (its unsent
+   * rows), `post` posts as the profile signed in then. Waits for the batch's
+   * lookups and checks exactly those rows with the vocabulary of that
+   * moment; edits made meanwhile are not in the batch. Posts only a batch
+   * whose every row is ready; the server's row errors come back on the same
+   * rows. A failed request throws (the grid's network error).
+   */
+  async function send(
+    rows: ReadonlyArray<Row>,
+    post: PostInvitations,
+  ): Promise<GridSaveResponse> {
+    const batch = rows.map((row) => ({
+      id: String(row.id),
+      ...draftFields(row),
+    }));
+    const scope = vocabulary();
+    if (batch.length === 0) {
+      return { errors: [], saved: 0 };
+    }
+    await lookUp(emailsOf(batch));
+    const { errors } = checkReadyRows(
+      batch,
+      scope,
+      emailLookups,
+      agentProposed,
+    );
+    if (errors.length > 0) {
+      return { errors, saved: 0 };
+    }
+    try {
+      const outcome = await post(batch);
+      if ('errors' in outcome) {
+        return { errors: outcome.errors, saved: 0 };
+      }
+      return { errors: [], saved: outcome.stored, consumed: leave(batch) };
+    } finally {
+      // Whatever the server did, the cached answers for these emails may be
+      // stale (stored as pending invitations, or taken meanwhile): the next
+      // check asks again.
+      for (const email of emailsOf(batch)) {
+        emailLookups.delete(email);
+      }
+    }
+  }
+
+  /**
+   * Sent rows leave the draft (it holds what has not been sent yet). A row
+   * edited while Send was in flight was sent with its old values, so it
+   * stays as a change still to send. Returns the ids that left.
+   */
+  function leave(batch: ReadonlyArray<Row & { id: string }>): Array<string> {
+    const unchanged = batch.flatMap((sent) => {
+      const now = rowById(sent.id);
+      return now !== undefined &&
+        JSON.stringify(draftFields(now)) === JSON.stringify(draftFields(sent))
+        ? [sent.id]
+        : [];
+    });
+    if (unchanged.length > 0) {
+      api().deleteRows(unchanged);
+      for (const id of unchanged) {
+        agentProposed.delete(id);
+      }
+      paint();
+    }
+    return unchanged;
   }
 
   return {

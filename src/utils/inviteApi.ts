@@ -2,8 +2,16 @@ import {
   DevProfilesResponseSchema,
   InviteOptionsResponseSchema,
   ProfileLookupResponseSchema,
+  SendInvitationsRefusedSchema,
+  SendInvitationsResponseSchema,
 } from 'contracts';
-import type { DevProfile, InviteVocabulary, TakenEmail } from 'contracts';
+import type {
+  DevProfile,
+  InvitationRowError,
+  InviteDraftRow,
+  InviteVocabulary,
+  TakenEmail,
+} from 'contracts';
 
 /** A request the server answered with an error status. */
 export class RequestError extends Error {
@@ -56,4 +64,30 @@ export async function lookupTaken(
     body: JSON.stringify({ emails }),
   });
   return ProfileLookupResponseSchema.parse(await json(response));
+}
+
+/** What the server did with a batch: stored every row, or refused it with every row's error. */
+export type SendOutcome =
+  | { stored: number }
+  | { errors: Array<InvitationRowError> };
+
+/**
+ * Posts one batch as this profile. The server checks it again and stores all
+ * of it or none; a refusal (422) answers the row errors. Any other failure
+ * throws.
+ */
+export async function sendInvitations(
+  profileId: string,
+  rows: Array<InviteDraftRow>,
+): Promise<SendOutcome> {
+  const response = await fetch('/api/invitations', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-profile-id': profileId },
+    body: JSON.stringify({ rows }),
+  });
+  if (response.status === 422) {
+    const refused = SendInvitationsRefusedSchema.parse(await response.json());
+    return { errors: refused.data.errors };
+  }
+  return SendInvitationsResponseSchema.parse(await json(response));
 }

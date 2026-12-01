@@ -63,6 +63,12 @@ export interface GridSaveError {
 export interface GridSaveResponse {
   errors: Array<GridSaveError>;
   saved: number;
+  /**
+   * Rows the backend took for good (sent invitations): the page has removed
+   * them, and after a successful save they leave the saved state too, so
+   * they don't count as unsaved deletes.
+   */
+  consumed?: ReadonlyArray<string>;
 }
 
 /** A save error before it is pinned to a row. */

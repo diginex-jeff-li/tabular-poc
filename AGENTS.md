@@ -177,7 +177,7 @@ own `computed`, never in the column `cell` function. Rows have a fixed
 | `src/utils/zodToColumnDefs.ts` | Derive `GridColumn`s from a Zod schema |
 | `src/utils/gridApi.ts` | The grid's seams: `Row` and `GridColumn` (pure grid modules import them from here, never from `useDataGrid`), the save result, and the `GridApi` implemented by `useDataGrid`'s `api`; draft and agent-tool tests run on it headless in an `effectScope` |
 | `src/utils/gridClipboard.ts` | Clipboard TSV codec: `serializeTsv` and `parseTsv`, the one reader for every paste path |
-| `src/pages/BulkInviteUsers.tsx` | SC15-706 bulk invite prototype — Excel template/import, paste, simulated send |
+| `src/pages/BulkInviteUsers.tsx` | SC15-706 bulk invite prototype — Excel template/import, paste, send that stores pending invitations (no email) |
 | `src/utils/inviteDraft.ts` | Invite draft module — every rule on who may change which rows (agent proposed, confirm, refused deletes, unmapped tables, Send gate) |
 | `src/utils/inviteColumns.tsx` | Invite grid columns: pinned Status, then the template's fields; Role choices and the Groups multi-choice (`choicesFor`) come from the vocabulary's assignable names |
 | `src/utils/inviteAgentTools.ts` | Agent tools: adapter over the invite draft module (edit-only; no send/confirm/apply tool) |

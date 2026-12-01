@@ -82,7 +82,7 @@ Write every artifact under `$EVIDENCE/<feature-id>/`. A proof has:
 
 Drive the real user path. `window.scInvite` is a real entry point only for the agent-tools feature. Using it to set up rows for another feature verifies nothing about that feature's UI.
 
-"Send invites" is simulated. It runs the send checks and sends nothing. The proof is the badge `Simulated — no invitations sent (N valid)` plus the row statuses, never an email.
+"Send invites" posts the rows to the run's API, which checks them again and stores them as pending invitations, all or none. No email is sent. The proof is the badge `Stored N invitations — no email sent` plus the row statuses and the `Invitation` rows in the run's database, never an email.
 
 ## Cleanup
 

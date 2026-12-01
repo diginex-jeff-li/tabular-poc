@@ -8,6 +8,7 @@ import type {
   InviteDraft,
   InviteDraftStore,
   LookupTaken,
+  PostInvitations,
   StoredDraft,
 } from './inviteDraft';
 import type { InviteVocabulary, TakenEmail } from 'contracts';
@@ -34,16 +35,25 @@ const fakeLookup = () =>
     );
   });
 
-function setup(store?: InviteDraftStore, lookupTaken = fakeLookup()) {
+/** The server's send: stores every row it is given. */
+const fakePost = () =>
+  vi.fn<PostInvitations>(async (rows) => ({ stored: rows.length }));
+
+function setup(
+  store?: InviteDraftStore,
+  lookupTaken = fakeLookup(),
+  post = fakePost(),
+) {
   const scope = effectScope();
   scopes.push(scope);
   // The signed-in profile's vocabulary; a test switches profile by setting it.
   const vocabulary = shallowRef(TEST_VOCABULARY);
   const { grid, draft } = scope.run(() => {
+    // As on the page: Send is the grid's save, with the rows it took.
     const grid = useDataGrid({
       data: [],
       columns: [],
-      onSave: vi.fn(),
+      onSave: async (payload) => draft.send(payload.upserts, post),
       normalizeRow: (row) => normalizeInviteRow(row, vocabulary.value),
       onUserEdit: (ids) => draft.edited(ids),
     });
@@ -61,7 +71,12 @@ function setup(store?: InviteDraftStore, lookupTaken = fakeLookup()) {
     }
     grid.deleteSelected();
   };
-  return { grid, draft, personDeletes, lookupTaken, vocabulary };
+  /** A person clicks Send invites; the grid's save result. */
+  const send = async () => {
+    await grid.save();
+    return grid.saveResult.value;
+  };
+  return { grid, draft, personDeletes, send, post, lookupTaken, vocabulary };
 }
 
 /** The test adapter for the draft's store: a plain object. */
@@ -155,20 +170,21 @@ describe('invite draft', () => {
     });
 
     it('Send waits for a lookup still running after a paste', async () => {
-      const { draft, grid } = setup();
+      const { grid, send, post } = setup();
       grid.api.importRows([ann, { ...ann, email: 'jane.doe@acme.com' }]);
-      const { errors, saved } = await draft.send();
+      const { errors, saved } = await send();
       expect(saved).toBe(0);
       expect(errors.map((e) => e.message)).toEqual([
         'jane.doe@acme.com already has an account',
       ]);
+      expect(post).not.toHaveBeenCalled();
     });
 
     it('a failed lookup leaves the row not ready, says so, and the next check asks again', async () => {
       const lookupTaken = vi.fn<LookupTaken>(async () => {
         throw new Error('offline');
       });
-      const { draft, grid } = setup(undefined, lookupTaken);
+      const { draft, grid, send } = setup(undefined, lookupTaken);
       grid.api.importRows([ann]);
       await draft.settle();
       expect(statuses(draft)).toEqual(['Not ready']);
@@ -177,22 +193,155 @@ describe('invite draft', () => {
       ]);
 
       lookupTaken.mockResolvedValue([]);
-      expect(await draft.send()).toEqual({ errors: [], saved: 1 });
-      expect(statuses(draft)).toEqual(['Ready']);
+      expect(await send()).toMatchObject({ errors: [], saved: 1 });
+      expect(draft.rows()).toEqual([]);
     });
 
-    it('Send checks the rows as they are when it finishes, not when it started', async () => {
-      const { draft, grid } = setup();
-      const [id] = grid.api.importRows([ann]);
-      const sending = draft.send();
-      // A person changes the email while Send waits for ann's lookup.
+    it('Send posts the rows it started with; an edit made while it waits stays unsent', async () => {
+      // The server answers lookups only when the test lets it.
+      const held: Array<() => void> = [];
+      const lookupTaken = vi.fn<LookupTaken>(async (emails) => {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        held.push(resolve);
+        await promise;
+        return emails.flatMap((email) =>
+          email in TAKEN ? [{ email, reason: TAKEN[email] }] : [],
+        );
+      });
+      const { draft, grid, send, post } = setup(undefined, lookupTaken);
+      const [id, other] = grid.api.importRows([
+        ann,
+        { ...ann, email: 'cy@acme.com' },
+      ]);
+      const sending = send();
+      // A person changes ann's email while Send waits for its lookup.
       grid.editCell({ rowId: id, colId: 'email' }, 'jane.doe@acme.com');
+      expect(lookupTaken.mock.calls).toEqual([
+        [['ann@acme.com', 'cy@acme.com']],
+        [['jane.doe@acme.com']],
+      ]);
+      for (const release of held) {
+        release();
+      }
 
-      const { errors, saved } = await sending;
-      expect(saved).toBe(0);
-      expect(errors.map((e) => e.message)).toEqual([
+      await sending;
+      expect(post.mock.calls).toEqual([
+        [
+          [
+            { id, ...ann, groups: null },
+            { id: other, ...ann, email: 'cy@acme.com', groups: null },
+          ],
+        ],
+      ]);
+      // Cy was sent as it is and leaves the draft. Ann was sent with her old
+      // email; her edit is a change still to send, checked as it is now.
+      expect(draft.rows().map((r) => r.id)).toEqual([id]);
+      expect(grid.dirtyCount.value).toBe(1);
+      expect(statuses(draft)).toEqual(['Not ready']);
+      expect(messages(draft)).toEqual([
         'jane.doe@acme.com already has an account',
       ]);
+    });
+
+    it("Send puts the server's row errors on the rows they name, and marks nothing sent", async () => {
+      const post = vi.fn<PostInvitations>(async (rows) => ({
+        errors: [
+          {
+            rowId: rows[1].id,
+            field: 'groups',
+            message: "You can't assign Electronics",
+          },
+        ],
+      }));
+      const { grid, send } = setup(undefined, fakeLookup(), post);
+      const [, bo] = grid.api.importRows([
+        ann,
+        { ...ann, email: 'cy@acme.com' },
+      ]);
+
+      const refused = [
+        { rowId: bo, field: 'groups', message: "You can't assign Electronics" },
+      ];
+      expect(await send()).toEqual({ errors: refused, saved: 0 });
+      expect(grid.errorList.value).toEqual(refused);
+      expect(grid.dirtyCount.value).toBe(2);
+    });
+
+    it("a failed send is the grid's network error, and nothing is marked sent", async () => {
+      const post = vi.fn<PostInvitations>(async () => {
+        throw new TypeError('Failed to fetch');
+      });
+      const { grid, send } = setup(undefined, fakeLookup(), post);
+      grid.api.importRows([ann]);
+
+      expect(await send()).toEqual({
+        errors: [{ rowId: '', field: 'network', message: 'Save failed' }],
+        saved: 0,
+      });
+      expect(grid.dirtyCount.value).toBe(1);
+    });
+
+    it('after a send, its emails are looked up again: a repeat is a pending invitation', async () => {
+      // The server: a sent email becomes a pending invitation.
+      const pending = new Set<string>();
+      const lookupTaken = vi.fn<LookupTaken>(async (emails) =>
+        emails.flatMap((email) =>
+          pending.has(email) ? [{ email, reason: 'pending' as const }] : [],
+        ),
+      );
+      const post = vi.fn<PostInvitations>(async (rows) => {
+        for (const row of rows) {
+          pending.add(row.email);
+        }
+        return { stored: rows.length };
+      });
+      const { draft, grid, send } = setup(undefined, lookupTaken, post);
+      grid.api.importRows([ann]);
+      expect(await send()).toMatchObject({ errors: [], saved: 1 });
+      expect(draft.rows()).toEqual([]);
+
+      grid.api.importRows([ann]);
+      await draft.settle();
+      expect(statuses(draft)).toEqual(['Not ready']);
+      expect(messages(draft)).toEqual([
+        'ann@acme.com already has a pending invitation',
+      ]);
+      expect(lookupTaken.mock.calls).toEqual([
+        [['ann@acme.com']],
+        [['ann@acme.com']],
+      ]);
+    });
+
+    it('a second send posts and counts only the rows added since the first', async () => {
+      const { draft, grid, send, post } = setup();
+      grid.api.importRows([ann]);
+      expect(await send()).toEqual({
+        errors: [],
+        saved: 1,
+        consumed: [expect.any(String)],
+      });
+      const [cy] = grid.api.importRows([{ ...ann, email: 'cy@acme.com' }]);
+
+      expect(await send()).toEqual({ errors: [], saved: 1, consumed: [cy] });
+      expect(post.mock.calls[1]).toEqual([
+        [{ id: cy, ...ann, email: 'cy@acme.com', groups: null }],
+      ]);
+      expect(draft.rows()).toEqual([]);
+      expect(grid.dirtyCount.value).toBe(0);
+    });
+
+    it('sent rows leave the draft for good: no unsent change, no undo, not stored', async () => {
+      const store = memoryStore();
+      const { draft, grid, send } = setup(store);
+      grid.api.importRows([ann, { ...ann, email: 'cy@acme.com' }]);
+      grid.editCell({ rowId: draft.rows()[1].id, colId: 'firstName' }, 'Cyrus');
+
+      await send();
+      expect(grid.saveResult.value).toMatchObject({ saved: 2 });
+      expect(draft.rows()).toEqual([]);
+      expect(grid.dirtyCount.value).toBe(0);
+      expect(grid.undo()).toBe(false);
+      expect(store.saved?.rows).toEqual([]);
     });
 
     it("an agent's whole-line row is looked up by the email it splits into", async () => {
@@ -215,16 +364,17 @@ describe('invite draft', () => {
     }
 
     it('an agent resolving a needs-review row marks it and blocks Send', async () => {
-      const { draft } = await proposed();
+      const { draft, send, post } = await proposed();
       expect(statuses(draft)).toEqual(['Agent proposed']);
-      expect(await draft.send()).toMatchObject({ saved: 0 });
+      expect(await send()).toMatchObject({ saved: 0 });
+      expect(post).not.toHaveBeenCalled();
     });
 
     it('a person confirming it unblocks Send', async () => {
-      const { draft, tom } = await proposed();
+      const { draft, send, tom } = await proposed();
       draft.confirm(tom);
       expect(statuses(draft)).toEqual(['Ready']);
-      expect(await draft.send()).toEqual({ errors: [], saved: 1 });
+      expect(await send()).toMatchObject({ errors: [], saved: 1 });
     });
 
     it('a person editing it in the grid clears the mark', async () => {
@@ -293,7 +443,7 @@ describe('invite draft', () => {
         ],
         agentProposed: ['old-tom'],
       });
-      const { draft } = setup(store);
+      const { draft, send } = setup(store);
       draft.resume();
       await draft.settle();
 
@@ -305,11 +455,11 @@ describe('invite draft', () => {
       expect(restored.map((r) => r.id)).not.toContain('old-ann');
       expect(restored.map((r) => r.id)).not.toContain('old-tom');
       expect(statuses(draft)).toEqual(['Ready', 'Agent proposed']);
-      expect(await draft.send()).toMatchObject({ saved: 0 });
+      expect(await send()).toMatchObject({ saved: 0 });
       expect(store.saved?.agentProposed).toEqual([restored[1].id]);
 
       draft.confirm(restored[1].id);
-      expect(await draft.send()).toEqual({ errors: [], saved: 2 });
+      expect(await send()).toMatchObject({ errors: [], saved: 2 });
     });
 
     it('restores only once', () => {

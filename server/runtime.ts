@@ -4,6 +4,7 @@ import { SqliteClient, SqliteMigrator } from '@effect/sql-sqlite-node';
 import { Effect, Layer, ManagedRuntime } from 'effect';
 import { migrations } from './migrations';
 import { Accounts } from './services/Accounts';
+import { Invitations } from './services/Invitations';
 import { Scope } from './services/Scope';
 
 /** The SQLite database at `filename`, migrated and seeded. Tests pass `:memory:`. */
@@ -14,7 +15,8 @@ export const databaseLayer = (filename: string) =>
 
 /** Every service a route may use, over the database at `filename`. */
 export const servicesLayer = (filename: string) =>
-  Layer.mergeAll(Scope.layer, Accounts.layer).pipe(
+  Invitations.layer.pipe(
+    Layer.provideMerge(Layer.mergeAll(Scope.layer, Accounts.layer)),
     Layer.provideMerge(databaseLayer(filename)),
   );
 

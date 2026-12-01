@@ -18,9 +18,9 @@
  * Only a person can confirm an agent-proposed row (its Confirm button, or
  * editing it).
  *
- * "Send invites" is SIMULATED: it runs the send checks and sends nothing.
- * The real bulk backend — atomicity, oversight approval, partial failure —
- * is not defined by SC15-706 or the single-invite contract.
+ * "Send invites" posts the rows to the server, which checks them again as
+ * the signed-in profile and stores them as pending invitations, all or
+ * none. No email is sent.
  *
  * NOT PRODUCTION — throwaway prototype code.
  */
@@ -44,6 +44,7 @@ import {
   fetchInviteOptions,
   lookupTaken,
   RequestError,
+  sendInvitations,
 } from 'utils/inviteApi';
 import { inviteColumns } from 'utils/inviteColumns';
 import { createInviteDraft, describeOutcome } from 'utils/inviteDraft';
@@ -58,7 +59,7 @@ import {
 } from 'vue';
 import type { InviteVocabulary } from 'contracts';
 import type { GridApi } from 'utils/gridApi';
-import type { LookupTaken } from 'utils/inviteDraft';
+import type { SavePayload } from 'utils/gridDiff';
 import type { PropType, VNode } from 'vue';
 
 // The signed-in profile, kept between visits; a profile the server does
@@ -78,8 +79,8 @@ const COMPACT_ALERT = {
 } as const;
 
 /**
- * The invite draft and its grid. The vocabulary is the signed-in profile's,
- * read through the getter whenever it is used.
+ * The invite draft and its grid. The vocabulary and the profile are the
+ * signed-in ones, read through the getters whenever they are used.
  */
 const InviteWorkspace = defineComponent({
   name: 'InviteWorkspace',
@@ -88,7 +89,7 @@ const InviteWorkspace = defineComponent({
       type: Function as PropType<() => InviteVocabulary>,
       required: true,
     },
-    lookupTaken: { type: Function as PropType<LookupTaken>, required: true },
+    profileId: { type: Function as PropType<() => string>, required: true },
   },
   setup(props) {
     let grid: GridApi | null = null;
@@ -102,7 +103,7 @@ const InviteWorkspace = defineComponent({
 
     const draft = createInviteDraft(() => grid, {
       vocabulary,
-      lookupTaken: props.lookupTaken,
+      lookupTaken: async (emails) => lookupTaken(props.profileId(), emails),
       // The draft survives a reload.
       store: useInviteDraftStorage(),
     });
@@ -229,7 +230,14 @@ const InviteWorkspace = defineComponent({
 
     const gridProps = {
       data: [] as Array<Record<string, unknown>>,
-      onSave: async () => draft.send(),
+      // One batch: the rows the grid took and the profile signed in when
+      // Send started.
+      onSave: async ({ upserts }: SavePayload) => {
+        const profileId = props.profileId();
+        return draft.send(upserts, async (rows) =>
+          sendInvitations(profileId, rows),
+        );
+      },
       normalizeRow: (row: Record<string, unknown>) =>
         normalizeInviteRow(row, vocabulary()),
       onUserEdit: draft.edited,
@@ -241,7 +249,8 @@ const InviteWorkspace = defineComponent({
       title: 'Bulk invite users',
       exportFilename: 'invite-users.csv',
       saveLabel: 'Send invites',
-      savedLabel: (n: number) => `Simulated — no invitations sent (${n} valid)`,
+      savedLabel: (n: number) =>
+        `Stored ${n} invitation${n === 1 ? '' : 's'} — no email sent`,
       toolbarActions,
     };
 
@@ -356,8 +365,7 @@ export default defineComponent({
     const profiles = useAsyncState(fetchDevProfiles, []);
 
     const currentVocabulary = (): InviteVocabulary => vocabulary.value;
-    const lookup: LookupTaken = async (emails) =>
-      lookupTaken(profileId.value, emails);
+    const currentProfile = (): string => profileId.value;
 
     const body = (): VNode => {
       if (loadError.value) {
@@ -374,7 +382,10 @@ export default defineComponent({
         );
       }
       return vocabulary.value ? (
-        <InviteWorkspace vocabulary={currentVocabulary} lookupTaken={lookup} />
+        <InviteWorkspace
+          vocabulary={currentVocabulary}
+          profileId={currentProfile}
+        />
       ) : (
         <p class="p-4 text-sm text-muted">Loading invite options…</p>
       );

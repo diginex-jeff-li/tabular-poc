@@ -95,8 +95,9 @@ design decisions: `.scratch/invite-draft-rows/spec.md` and
 - **Excel**: `utils/inviteWorkbook.ts` generates `.xlsx` with a note on each
   header (the column's rules, from the invite contract) and a Role dropdown,
   and reads the first sheet as a plain table. The grid is the only validation.
-- **Send invites is simulated** — nothing is sent. Bulk atomicity, oversight
-  approval and partial failure are undefined by the ticket.
+- **Send invites stores, it never emails** — the server checks every row
+  again and stores them as pending invitations, all or none. Oversight
+  approval and email delivery are undefined by the ticket.
 - **Agent tools** (`utils/inviteAgentTools.ts`, an adapter over the invite draft
   module): `get_invite_form`, `read_rows`, `add_rows`, `update_rows`,
   `delete_rows`, `validate`, `read_pasted_table`, `propose_column_mapping`. They

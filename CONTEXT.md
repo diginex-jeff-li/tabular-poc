@@ -17,8 +17,12 @@ One row of the invite draft; each cell holds any text, and the row has exactly t
 _Avoid_: raw row, staging row
 
 **Ready row**:
-A draft row that passes every send check: format, a role and groups the inviter may assign, unique email in the draft, and no existing account or pending invitation (the server's answer for the email).
+A draft row that passes every send check: format, a role and groups the inviter may assign, unique email in the draft, and no existing account or pending invitation (the server's answer for the email). The server checks every row again at send, as the signed-in profile, and refuses the whole send if any row fails.
 _Avoid_: valid row, clean row
+
+**Invitation**:
+What a send stores on the server for each ready row: the email, names, role and groups, who invited, and the status `PENDING`. A send stores all of its rows or none. No email is sent. Sent rows leave the invite draft (a row edited while the send was in flight stays, as a change still to send). An email with a pending invitation can't be invited again.
+_Avoid_: invite, sent email
 
 **Needs review**:
 A draft row whose text could not be sorted into columns without guessing, so a person or the agent must decide.

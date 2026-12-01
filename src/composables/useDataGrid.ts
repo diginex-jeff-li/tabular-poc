@@ -381,7 +381,13 @@ export function useDataGrid(opts: {
       } else {
         // The rows that were sent, not the current ones: an edit made while
         // the request was in flight stays dirty.
-        snapshot.value = sent;
+        // Rows the backend took have left `rows`; they leave the saved
+        // state too, so they are not unsaved deletes.
+        const consumed = new Set(result.consumed ?? []);
+        snapshot.value =
+          consumed.size > 0
+            ? sent.filter((row) => !consumed.has(row.id))
+            : sent;
       }
     } catch {
       saveResult.value = { errors: [NETWORK_ERROR], saved: 0 };

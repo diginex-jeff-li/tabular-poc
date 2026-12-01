@@ -2,12 +2,13 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { SendInvitationsRefusedSchema } from 'contracts';
 import { Effect } from 'effect';
 import { MigrationError } from 'effect/sql/Migrator';
 import { SqlError, UnknownError } from 'effect/sql/SqlError';
 import { HTTPError } from 'nitro';
 import { afterAll, beforeAll, describe, expect, it } from 'vite-plus/test';
-import { InvalidRequest, UnknownProfile } from './errors';
+import { InvalidRequest, InvitationsRefused, UnknownProfile } from './errors';
 import { runApi } from './http';
 import { runtime } from './runtime';
 import type { ApiError } from './errors';
@@ -36,6 +37,9 @@ describe('runApi', () => {
   it('maps each tagged error to its status', async () => {
     const statuses = {
       InvalidRequest: await statusOf(new InvalidRequest({ message: 'bad' })),
+      InvitationsRefused: await statusOf(
+        new InvitationsRefused({ message: 'refused', errors: [] }),
+      ),
       MigrationError: await statusOf(
         new MigrationError({ kind: 'Failed', message: 'migration failed' }),
       ),
@@ -49,6 +53,7 @@ describe('runApi', () => {
 
     expect(statuses).toEqual({
       InvalidRequest: 400,
+      InvitationsRefused: 422,
       MigrationError: 500,
       SqlError: 500,
       UnknownProfile: 404,
@@ -75,5 +80,18 @@ describe('runApi', () => {
     ).catch((error_: unknown) => error_);
 
     expect(HTTPError.isError(error) && error.message).toBe('No profile x');
+  });
+
+  it("answers a refused send's row errors in the contract's body", async () => {
+    const errors = [{ rowId: 'r1', field: 'groups', message: 'No' }];
+    const error = await runApi(
+      Effect.fail(new InvitationsRefused({ message: '1 problem', errors })),
+    ).catch((error_: unknown) => error_);
+
+    // The JSON body Nitro answers is the error's toJSON().
+    expect(
+      HTTPError.isError(error) &&
+        SendInvitationsRefusedSchema.parse(error.toJSON()),
+    ).toEqual({ status: 422, message: '1 problem', data: { errors } });
   });
 });

@@ -26,8 +26,11 @@ const json = (body: unknown, status = 200) =>
     headers: { 'content-type': 'application/json' },
   });
 
-/** The API: the vocabulary, the switcher's profiles, and jane.doe@acme.com has an account. */
-const server = vi.fn(async (url: string, init?: RequestInit) => {
+/**
+ * The API: the vocabulary, the switcher's profiles, jane.doe@acme.com has an
+ * account, and every send is stored.
+ */
+const api = async (url: string, init?: RequestInit) => {
   if (url === '/api/me/invite-options') {
     return json(TEST_VOCABULARY);
   }
@@ -35,6 +38,10 @@ const server = vi.fn(async (url: string, init?: RequestInit) => {
     return json([
       { id: 'admin@acme.com', label: 'Avery Admin (Account Admin)' },
     ]);
+  }
+  if (url === '/api/invitations') {
+    const { rows } = JSON.parse(String(init?.body)) as { rows: Array<unknown> };
+    return json({ stored: rows.length });
   }
   const { emails } = JSON.parse(String(init?.body)) as {
     emails: Array<string>;
@@ -44,7 +51,8 @@ const server = vi.fn(async (url: string, init?: RequestInit) => {
       .filter((email) => email === 'jane.doe@acme.com')
       .map((email) => ({ email, reason: 'member' })),
   );
-});
+};
+const server = vi.fn(api);
 
 beforeEach(() => {
   vi.stubGlobal('fetch', server);
@@ -58,6 +66,7 @@ afterEach(() => {
   localStorage.clear();
   vi.unstubAllGlobals();
   server.mockClear();
+  server.mockImplementation(api);
 });
 
 /** Mounts the page in a sized area, as the app's layout gives it. */
@@ -142,14 +151,14 @@ describe('BulkInviteUsers', () => {
 
     await button(w, 'Send invites')?.trigger('click');
     await flushPromises();
-    expect(w.text()).not.toContain('Simulated');
+    expect(w.text()).not.toContain('Stored');
 
     await statusOf(w, tom).get('button').trigger('click');
     expect(statusOf(w, tom).text()).toBe('Ready');
 
     await button(w, 'Send invites')?.trigger('click');
     await flushPromises();
-    expect(w.text()).toContain('Simulated — no invitations sent (1 valid)');
+    expect(w.text()).toContain('Stored 1 invitation — no email sent');
   });
 
   it('pastes by header name, positionally past Status, or holds an unmapped table', async () => {
@@ -267,7 +276,7 @@ describe('BulkInviteUsers undo', () => {
     expect(statusOf(w, tom).text()).toBe('Ready');
     await button(w, 'Send invites')?.trigger('click');
     await flushPromises();
-    expect(w.text()).toContain('Simulated — no invitations sent (2 valid)');
+    expect(w.text()).toContain('Stored 2 invitations — no email sent');
   });
 
   it('undoes an .xlsx import in one step and keeps the undo steps before it', async () => {
@@ -354,13 +363,13 @@ describe('BulkInviteUsers draft in localStorage', () => {
     expect(send()?.attributes('disabled')).toBeUndefined();
     await send()?.trigger('click');
     await flushPromises();
-    expect(w.text()).not.toContain('Simulated');
+    expect(w.text()).not.toContain('Stored');
 
     await w.get('[data-col-id="status"] button').trigger('click');
     expect(statuses()).toEqual(['Ready', 'Ready']);
     await send()?.trigger('click');
     await flushPromises();
-    expect(w.text()).toContain('Simulated — no invitations sent (2 valid)');
+    expect(w.text()).toContain('Stored 2 invitations — no email sent');
   });
 
   it.each([
@@ -385,6 +394,45 @@ describe('BulkInviteUsers and the server', () => {
     await vi.waitFor(() =>
       expect(w.html()).toContain('jane.doe@acme.com already has an account'),
     );
+  });
+
+  it('posts the rows as the signed-in profile; a refused row shows its error and nothing is marked sent', async () => {
+    const { w } = await mountPage();
+    await paste(
+      w,
+      'ann@acme.com\tAnn\tLee\tViewer\nbo@acme.com\tBo\tLee\tViewer',
+    );
+    await vi.waitFor(() =>
+      expect(
+        w.findAll('[data-col-id="status"]').map((cell) => cell.text()),
+      ).toEqual(['Ready', 'Ready']),
+    );
+    const bo = w.findAll('[data-col-id="email"]')[1].attributes('data-row-id');
+    const refusal = {
+      status: 422,
+      message: '1 problem(s) in the rows; nothing was stored',
+      data: {
+        errors: [{ rowId: bo, field: 'email', message: 'Refused by server' }],
+      },
+    };
+    server.mockImplementation(async (url, init) =>
+      url === '/api/invitations' ? json(refusal, 422) : api(url, init),
+    );
+
+    await button(w, 'Send invites')?.trigger('click');
+    await vi.waitFor(() => expect(w.html()).toContain('Refused by server'));
+    const post = server.mock.calls.find(([url]) => url === '/api/invitations');
+    expect(post?.[1]?.headers).toMatchObject({
+      'x-profile-id': 'admin@acme.com',
+    });
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({
+      rows: [
+        expect.objectContaining({ email: 'ann@acme.com', groups: null }),
+        expect.objectContaining({ id: bo, email: 'bo@acme.com' }),
+      ],
+    });
+    expect(w.get('[role=status]').text()).toContain('2 changes');
+    expect(w.text()).not.toContain('Stored');
   });
 
   it('shows a load error in place of the grid when the vocabulary does not load', async () => {

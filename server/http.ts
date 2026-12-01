@@ -10,6 +10,7 @@ import type { H3Event } from 'nitro';
 // A tag missing here fails typecheck, so every ApiError has a status.
 const STATUS: { [K in ApiError['_tag']]: number } = {
   InvalidRequest: 400,
+  InvitationsRefused: 422,
   MigrationError: 500,
   SqlError: 500,
   UnknownProfile: 404,
@@ -21,6 +22,7 @@ type ApiServices = ManagedRuntime.ManagedRuntime.Services<typeof runtime>;
 /**
  * Runs a route's Effect; a typed failure becomes an `HTTPError` with its
  * status. A 500 answers a generic message and logs the cause on the server.
+ * A refused send also answers its row errors, under `data.errors`.
  */
 export async function runApi<A>(
   effect: Effect.Effect<A, ApiError, ApiServices>,
@@ -36,8 +38,10 @@ export async function runApi<A>(
     await Effect.runPromise(Effect.logError('Internal error', exit.cause));
     throw new HTTPError('Internal error', { status: 500 });
   }
-  throw new HTTPError(error.value.message, {
-    status: STATUS[error.value._tag],
+  const failure = error.value;
+  throw new HTTPError(failure.message, {
+    status: STATUS[failure._tag],
+    data: 'errors' in failure ? { errors: failure.errors } : undefined,
   });
 }
 

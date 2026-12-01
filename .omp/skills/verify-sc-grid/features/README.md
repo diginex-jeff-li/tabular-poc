@@ -26,7 +26,8 @@ Each file opens with an H1 and one paragraph on the user-visible behavior, then 
 
 ## Features
 
-- [Invite: paste, fix and send](./invite-paste-send.md) covers pasting rows, the row checks, fixing and deleting rows, the simulated send and the draft surviving a reload.
+- [Invite: paste, fix and send](./invite-paste-send.md) covers pasting rows, the row checks, fixing and deleting rows, the send that stores pending invitations, and the draft surviving a reload.
+- [Invite: a send the server refuses](./invite-send-refused.md) covers forged `POST /api/invitations` requests: a group outside scope, SC15-766 and a pending invitation each refuse the batch with a `422` and store nothing.
 - [Invite: groups dropdown](./invite-groups.md) covers picking a row's groups with the mouse and the keyboard, a group the list doesn't offer, the Groups filter, and an Account Admin row that can't be in a group (SC15-766).
 - [Invite: Excel template, export and import](./invite-excel.md) covers downloading the template, exporting the draft and importing a `.xlsx`.
 - [Invite: column mapping](./invite-column-mapping.md) covers a pasted table held for mapping, applying and discarding the mapping.
