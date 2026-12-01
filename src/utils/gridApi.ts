@@ -31,6 +31,17 @@ export type GridColumn = {
   pinned?: boolean;
 } & (
   | { editor: 'choice'; options: ReadonlyArray<string> }
+  | {
+      editor: 'choices';
+      /**
+       * What a person may pick in this row's cell, which holds the picks
+       * joined with "; ". An empty list opens no editor. Read inside the
+       * cell's own `computed`, so it may depend on reactive state. Paste,
+       * fill, clear and the `GridApi` still write any text; `validate`
+       * judges it. Narrow with `'choicesFor' in column`.
+       */
+      choicesFor: (row: Row) => ReadonlyArray<string>;
+    }
   | { editor: 'text' }
   | {
       editor: null;

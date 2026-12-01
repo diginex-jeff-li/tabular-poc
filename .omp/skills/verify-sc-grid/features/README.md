@@ -27,6 +27,7 @@ Each file opens with an H1 and one paragraph on the user-visible behavior, then 
 ## Features
 
 - [Invite: paste, fix and send](./invite-paste-send.md) covers pasting rows, the row checks, fixing and deleting rows, the simulated send and the draft surviving a reload.
+- [Invite: groups dropdown](./invite-groups.md) covers picking a row's groups with the mouse and the keyboard, a group the list doesn't offer, and the Groups filter.
 - [Invite: Excel template, export and import](./invite-excel.md) covers downloading the template, exporting the draft and importing a `.xlsx`.
 - [Invite: column mapping](./invite-column-mapping.md) covers a pasted table held for mapping, applying and discarding the mapping.
 - [Invite: agent tools](./invite-agent-tools.md) covers the WebMCP banner and the `window.scInvite` tool bridge.

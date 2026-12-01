@@ -66,17 +66,6 @@ export default defineComponent({
 
     const renderFilter = (): VNode | null => {
       const def: GridColumn = props.def;
-      if (def.editor === 'text') {
-        return (
-          <UInput
-            size="xs"
-            placeholder="Filter…"
-            aria-label={`Filter ${def.title}`}
-            modelValue={(filterValue.value as string | undefined) ?? ''}
-            onUpdate:modelValue={setFilter}
-          />
-        );
-      }
       if ('options' in def) {
         return (
           <USelectMenu
@@ -91,7 +80,20 @@ export default defineComponent({
           />
         );
       }
-      return null;
+      if (def.editor === null) {
+        return null;
+      }
+      // Text, and multi-choice: its choices depend on the row and a cell
+      // holds several, so the filter matches text within the cell.
+      return (
+        <UInput
+          size="xs"
+          placeholder="Filter…"
+          aria-label={`Filter ${def.title}`}
+          modelValue={(filterValue.value as string | undefined) ?? ''}
+          onUpdate:modelValue={setFilter}
+        />
+      );
     };
 
     return (): VNode => (

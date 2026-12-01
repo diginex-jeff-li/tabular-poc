@@ -19,6 +19,7 @@ import {
   onBeforeUnmount,
   onMounted,
   ref,
+  watch,
 } from 'vue';
 import type { EditEnd } from 'composables/useGridInteraction';
 import type { GridSelection, PressTarget } from 'composables/useGridSelection';
@@ -153,6 +154,76 @@ const ChoiceEditor = defineComponent({
   },
 });
 
+/** The names a multi-choice cell holds: "; "-separated, trimmed, non-empty. */
+function picksOf(value: unknown): Array<string> {
+  return typeof value === 'string'
+    ? value
+        .split(';')
+        .map((name) => name.trim())
+        .filter(Boolean)
+    : [];
+}
+
+/**
+ * Opens on mount with the cell's picks checked. A pick keeps the menu open;
+ * closing it commits the picks joined with "; ", or nothing if unchanged.
+ */
+const MultiChoiceEditor = defineComponent({
+  name: 'MultiChoiceEditor',
+  props: {
+    choices: { type: Array as PropType<ReadonlyArray<string>>, required: true },
+    initial: { type: Array as PropType<ReadonlyArray<string>>, required: true },
+    seed: { type: String, default: '' },
+    onFinish: { type: Function as PropType<Finish>, required: true },
+  },
+  setup(props) {
+    const picks = ref<Array<string>>([...props.initial]);
+    const term = ref(props.seed);
+    // A pick the choices no longer offer stays listed, so it can be unpicked.
+    const items = computed(() => [
+      ...props.choices,
+      ...props.initial.filter((name) => !props.choices.includes(name)),
+    ]);
+    const finish = () => {
+      const unchanged =
+        picks.value.length === props.initial.length &&
+        picks.value.every((name, i) => name === props.initial[i]);
+      props.onFinish({
+        value: unchanged ? null : picks.value.join('; '),
+        dir: null,
+        refocus: true,
+      });
+    };
+    // The row left the virtualized window mid-edit: keep the picks.
+    onBeforeUnmount(finish);
+    return (): VNode => (
+      <USelectMenu
+        size="xs"
+        variant="none"
+        ui={IN_CELL_UI}
+        class="h-full w-full"
+        aria-label="Edit cell"
+        multiple
+        defaultOpen
+        items={items.value}
+        modelValue={picks.value}
+        searchTerm={term.value}
+        onUpdate:searchTerm={(value: string) => {
+          term.value = value;
+        }}
+        onUpdate:modelValue={(value: Array<string>) => {
+          picks.value = value;
+        }}
+        onUpdate:open={(open: boolean) => {
+          if (!open) {
+            finish();
+          }
+        }}
+      />
+    );
+  },
+});
+
 function cellClass(cell: {
   selected: boolean;
   active: boolean;
@@ -211,6 +282,22 @@ export default defineComponent({
       () =>
         outline.value?.rowId === props.row.id && outline.value.colId === colId,
     );
+    // Read here, not in the column's `cell`, so the cell re-renders when the
+    // state the list depends on changes.
+    const choices = computed(() => {
+      const column = props.column;
+      return 'choicesFor' in column ? column.choicesFor(props.row) : null;
+    });
+    // An empty list opens no editor: an edit started on it ends at once,
+    // before the cell renders it.
+    watch(
+      () => editing.value && choices.value?.length === 0,
+      (blocked) => {
+        if (blocked) {
+          props.ctx.endEdit(pos(), { value: null, dir: null, refocus: true });
+        }
+      },
+    );
 
     function onPointerdown(e: PointerEvent) {
       if (e.button !== 0) {
@@ -232,7 +319,14 @@ export default defineComponent({
       const column = props.column;
       return (
         <div data-grid-editor class="flex h-full w-full">
-          {'options' in column ? (
+          {choices.value ? (
+            <MultiChoiceEditor
+              choices={choices.value}
+              initial={picksOf(value)}
+              seed={seed ?? ''}
+              onFinish={onFinish}
+            />
+          ) : 'options' in column ? (
             <ChoiceEditor
               options={column.options}
               value={

@@ -2,7 +2,7 @@ import UButton from '@nuxt/ui/components/Button.vue';
 import { INVITE_TITLES, InviteRowSchema } from 'contracts';
 import { zodToColumnDefs } from 'utils/zodToColumnDefs';
 import { z } from 'zod';
-import type { InviteVocabulary } from 'contracts';
+import type { InviteField, InviteVocabulary } from 'contracts';
 import type { GridColumn } from 'utils/gridApi';
 import type { InviteDraft } from 'utils/inviteDraft';
 import type { InviteRowStatus } from 'utils/readyRows';
@@ -15,10 +15,12 @@ const STATUS_CLASS: Record<InviteRowStatus, string> = {
 };
 
 const STATUS_WIDTH = 215;
+const GROUPS: InviteField = 'groups';
 
 /**
  * The invite grid's columns: Status first and pinned, then the template's
- * fields. Role is a choice of the roles the inviter may assign.
+ * fields. Role is a choice of the roles the inviter may assign; Groups is a
+ * multi-choice of the groups they may assign.
  */
 export function inviteColumns(
   draft: InviteDraft,
@@ -55,6 +57,14 @@ export function inviteColumns(
     ...zodToColumnDefs(
       InviteRowSchema.extend({ role: z.enum(vocabulary.assignable.roles) }),
       { titles: INVITE_TITLES },
+    ).map((column): GridColumn =>
+      column.id === GROUPS
+        ? {
+            ...column,
+            editor: 'choices',
+            choicesFor: () => vocabulary.assignable.groups,
+          }
+        : column,
     ),
   ];
 }
