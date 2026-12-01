@@ -1,10 +1,5 @@
-import {
-  INVITE_FIELDS,
-  INVITE_GROUPS,
-  INVITE_ROLES,
-  parseInviteGroups,
-} from 'contracts';
-import type { InviteField } from 'contracts';
+import { INVITE_FIELDS, parseInviteGroups } from 'contracts';
+import type { InviteField, InviteVocabulary } from 'contracts';
 
 /**
  * PROTOTYPE — turns whatever reached the invite draft into draft rows
@@ -14,31 +9,57 @@ import type { InviteField } from 'contracts';
  * idempotent. It never decides validity or status — that is
  * `checkReadyRows` — and it never guesses: a whole line in one cell is split
  * only when every column is clear; otherwise the text stays as typed and the
- * row needs review.
+ * row needs review. It reads the vocabulary's `known` names only, so what the
+ * inviter may assign never changes how a line splits.
  */
+
+interface NameParser {
+  roleByKey: ReadonlyMap<string, string>;
+  groupByKey: ReadonlyMap<string, string>;
+  phrases: ReadonlyArray<{
+    value: string;
+    kind: 'role' | 'group';
+    pattern: RegExp;
+  }>;
+}
 
 const byLowerCase = (values: ReadonlyArray<string>) =>
   new Map(values.map((v) => [v.toLowerCase(), v]));
-const ROLE_BY_KEY = byLowerCase(INVITE_ROLES);
-const GROUP_BY_KEY = byLowerCase(INVITE_GROUPS);
 
-// Longest first, so "Account Admin" wins over any shorter overlapping name.
-const PHRASES = [
-  ...INVITE_ROLES.map((value) => ({ value, kind: 'role' as const })),
-  ...INVITE_GROUPS.map((value) => ({ value, kind: 'group' as const })),
-]
-  .sort((a, b) => b.value.length - a.value.length)
-  .map(({ value, kind }) => ({
-    value,
-    kind,
-    pattern: new RegExp(
-      `(?<=\\s)${value
-        .split(' ')
-        .map((w) => w.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`))
-        .join(String.raw`\s+`)}(?=\\s)`,
-      'gi',
-    ),
-  }));
+function buildParser({ roles, groups }: InviteVocabulary['known']): NameParser {
+  return {
+    roleByKey: byLowerCase(roles),
+    groupByKey: byLowerCase(groups),
+    // Longest first, so "Account Admin" wins over any shorter overlapping name.
+    phrases: [
+      ...roles.map((value) => ({ value, kind: 'role' as const })),
+      ...groups.map((value) => ({ value, kind: 'group' as const })),
+    ]
+      .sort((a, b) => b.value.length - a.value.length)
+      .map(({ value, kind }) => ({
+        value,
+        kind,
+        pattern: new RegExp(
+          `(?<=\\s)${value
+            .split(' ')
+            .map((w) => w.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`))
+            .join(String.raw`\s+`)}(?=\\s)`,
+          'gi',
+        ),
+      })),
+  };
+}
+
+// Every row is normalized and checked: build each vocabulary's parser once.
+const parsers = new WeakMap<InviteVocabulary['known'], NameParser>();
+function parserFor(vocabulary: InviteVocabulary): NameParser {
+  let parser = parsers.get(vocabulary.known);
+  if (!parser) {
+    parser = buildParser(vocabulary.known);
+    parsers.set(vocabulary.known, parser);
+  }
+  return parser;
+}
 
 type Fields = Record<InviteField, string | null>;
 
@@ -50,26 +71,27 @@ function text(value: unknown): string | null {
   return trimmed === '' ? null : trimmed;
 }
 
-function canonicalGroups(value: string | null): string | null {
+function canonicalGroups(
+  value: string | null,
+  { groupByKey }: NameParser,
+): string | null {
   const names = [
     ...new Set(
-      parseInviteGroups(value).map(
-        (g) => GROUP_BY_KEY.get(g.toLowerCase()) ?? g,
-      ),
+      parseInviteGroups(value).map((g) => groupByKey.get(g.toLowerCase()) ?? g),
     ),
   ];
   return names.length > 0 ? names.join('; ') : null;
 }
 
-function clean(fields: Fields): Fields {
+function clean(fields: Fields, parser: NameParser): Fields {
   return {
     email: fields.email?.toLowerCase() ?? null,
     firstName: fields.firstName,
     lastName: fields.lastName,
     role: fields.role
-      ? (ROLE_BY_KEY.get(fields.role.toLowerCase()) ?? fields.role)
+      ? (parser.roleByKey.get(fields.role.toLowerCase()) ?? fields.role)
       : null,
-    groups: canonicalGroups(fields.groups),
+    groups: canonicalGroups(fields.groups, parser),
   };
 }
 
@@ -94,11 +116,11 @@ function parseSeparated(line: string, separator: string): Fields | null {
   return { email, firstName, lastName, role, groups };
 }
 
-function parseSpaced(line: string): Fields | null {
+function parseSpaced(line: string, { phrases }: NameParser): Fields | null {
   const roles: Array<string> = [];
   const groups: Array<{ value: string; at: number }> = [];
   let rest = ` ${line.replaceAll(';', ' ')} `;
-  for (const { value, kind, pattern } of PHRASES) {
+  for (const { value, kind, pattern } of phrases) {
     // Blank the match out at equal length so offsets keep the typed order.
     rest = rest.replace(pattern, (match: string, at: number) => {
       if (kind === 'role') {
@@ -130,9 +152,11 @@ function parseSpaced(line: string): Fields | null {
   };
 }
 
-function parseLine(line: string): Fields | null {
+function parseLine(line: string, parser: NameParser): Fields | null {
   const separator = ['\t', '|', ','].find((s) => line.includes(s));
-  return separator ? parseSeparated(line, separator) : parseSpaced(line);
+  return separator
+    ? parseSeparated(line, separator)
+    : parseSpaced(line, parser);
 }
 
 /** The template's columns of a row, trimmed, blank as null. */
@@ -145,15 +169,17 @@ export function draftFields(row: Record<string, unknown>): Fields {
 /** Clean a row and split a whole line in one cell when that needs no guess. */
 export function normalizeInviteRow(
   row: Record<string, unknown>,
+  vocabulary: InviteVocabulary,
 ): Record<string, unknown> {
+  const parser = parserFor(vocabulary);
   const fields = draftFields(row);
   const line = lineText(fields);
   if (line === null) {
-    return { ...row, ...clean(fields) };
+    return { ...row, ...clean(fields, parser) };
   }
-  const parsed = parseLine(line);
+  const parsed = parseLine(line, parser);
   if (parsed) {
-    return { ...row, ...clean(parsed) };
+    return { ...row, ...clean(parsed, parser) };
   }
   // Needs review: keep the text as typed, in the cell it was typed in.
   const kept = Object.fromEntries(
@@ -168,7 +194,10 @@ export function normalizeInviteRow(
 }
 
 /** A whole line in one cell that cannot be split without guessing. */
-export function needsReview(row: Record<string, unknown>): boolean {
+export function needsReview(
+  row: Record<string, unknown>,
+  vocabulary: InviteVocabulary,
+): boolean {
   const line = lineText(draftFields(row));
-  return line !== null && parseLine(line) === null;
+  return line !== null && parseLine(line, parserFor(vocabulary)) === null;
 }

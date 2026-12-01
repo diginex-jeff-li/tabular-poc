@@ -1,21 +1,16 @@
-import {
-  INVITE_COLUMNS,
-  INVITE_FIELDS,
-  INVITE_GROUPS,
-  INVITE_NAME_LENGTH,
-  INVITE_ROLES,
-} from 'contracts';
+import { INVITE_COLUMNS, INVITE_FIELDS, INVITE_NAME_LENGTH } from 'contracts';
 import ExcelJS from 'exceljs';
-import type { InviteField } from 'contracts';
+import type { InviteField, InviteVocabulary } from 'contracts';
 import type { UnmappedTable } from 'utils/columnMapping';
 
 /**
  * PROTOTYPE — the Excel side of bulk invite (SC15-706).
  *
- * The template is generated from the same contract lists the grid and the
- * "server" use. Each header cell carries a note with that column's rules; the
- * Role column also has a dropdown. Nothing else is checked in Excel: import
- * into the grid is the only validation.
+ * The template lists the roles and groups the inviter may assign, from the
+ * same vocabulary the grid and the "server" use. Each header cell carries a
+ * note with that column's rules; the Role column also has a dropdown.
+ * Nothing else is checked in Excel: import into the grid is the only
+ * validation.
  *
  * exceljs ships in the lazily loaded page chunk, not the main bundle.
  */
@@ -31,32 +26,39 @@ interface RangeValidations {
 }
 
 const nameRule = `Up to ${INVITE_NAME_LENGTH.max} characters.`;
-const FIELD_RULES: Record<InviteField, string> = {
-  email: 'A valid email address, unique in this sheet.',
-  firstName: nameRule,
-  lastName: nameRule,
-  role: `Pick from the list: ${INVITE_ROLES.join(', ')}.`,
-  groups: `Separate with "; ". Allowed: ${INVITE_GROUPS.join('; ')}.`,
-};
 
 // The note on each header cell, keyed by field.
-const HEADER_NOTES = Object.fromEntries(
-  INVITE_COLUMNS.map((c) => [
-    c.field,
-    `${c.header} (${c.required ? 'required' : 'optional'})\n${FIELD_RULES[c.field]}`,
-  ]),
-) as Record<InviteField, string>;
+function headerNotes({
+  assignable,
+}: InviteVocabulary): Record<InviteField, string> {
+  const rules: Record<InviteField, string> = {
+    email: 'A valid email address, unique in this sheet.',
+    firstName: nameRule,
+    lastName: nameRule,
+    role: `Pick from the list: ${assignable.roles.join(', ')}.`,
+    groups: `Separate with "; ". Allowed: ${assignable.groups.join('; ')}.`,
+  };
+  return Object.fromEntries(
+    INVITE_COLUMNS.map((c) => [
+      c.field,
+      `${c.header} (${c.required ? 'required' : 'optional'})\n${rules[c.field]}`,
+    ]),
+  ) as Record<InviteField, string>;
+}
 
 export async function buildInviteWorkbook(
+  vocabulary: InviteVocabulary,
   rows: Array<Record<string, unknown>> = [],
 ): Promise<ArrayBuffer> {
+  const roles = vocabulary.assignable.roles;
+  const notes = headerNotes(vocabulary);
   const workbook = new ExcelJS.Workbook();
   const sheet = workbook.addWorksheet('Invites', {
     views: [{ state: 'frozen', ySplit: 1 }],
   });
   const lists = workbook.addWorksheet('Lists', { state: 'veryHidden' });
 
-  lists.getColumn(1).values = ['Roles', ...INVITE_ROLES];
+  lists.getColumn(1).values = ['Roles', ...roles];
 
   sheet.columns = INVITE_COLUMNS.map((c) => ({
     header: c.header,
@@ -65,7 +67,7 @@ export async function buildInviteWorkbook(
   }));
   sheet.getRow(1).font = { bold: true };
   for (const c of INVITE_COLUMNS) {
-    sheet.getCell(`${letter(c.field)}1`).note = HEADER_NOTES[c.field];
+    sheet.getCell(`${letter(c.field)}1`).note = notes[c.field];
   }
   for (const row of rows) {
     sheet.addRow(
@@ -84,7 +86,7 @@ export async function buildInviteWorkbook(
   validations.add(`${letter('role')}2:${letter('role')}${last}`, {
     type: 'list',
     allowBlank: false,
-    formulae: [`Lists!$A$2:$A$${INVITE_ROLES.length + 1}`],
+    formulae: [`Lists!$A$2:$A$${roles.length + 1}`],
     showErrorMessage: true,
     errorStyle: 'stop',
     errorTitle: 'Invalid role',

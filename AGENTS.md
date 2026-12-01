@@ -155,6 +155,7 @@ own `computed`, never in the column `cell` function. Rows have a fixed
 | `src/utils/gridClipboard.ts` | Clipboard TSV codec: `serializeTsv` and `parseTsv`, the one reader for every paste path |
 | `src/pages/BulkInviteUsers.tsx` | SC15-706 bulk invite prototype — Excel template/import, paste, simulated send |
 | `src/utils/inviteDraft.ts` | Invite draft module — every rule on who may change which rows (agent proposed, confirm, refused deletes, unmapped tables, Send gate) |
+| `src/utils/inviteColumns.tsx` | Invite grid columns: pinned Status, then the template's fields with Role choices from the vocabulary's assignable roles |
 | `src/utils/inviteAgentTools.ts` | Agent tools: adapter over the invite draft module (edit-only; no send/confirm/apply tool) |
 | `src/utils/draftRow.ts` | One draft row: cleanup + line parser (never guesses), needs-review detection |
 | `src/utils/readyRows.ts` | Ready-row check: Send errors and each row's status (needs review › agent proposed › not ready › ready) |

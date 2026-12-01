@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { useGridLayout } from 'components/DataGrid/testLayout';
+import { INVITE_VOCABULARY } from 'contracts';
 import ExcelJS from 'exceljs';
 import { buildInviteWorkbook } from 'utils/inviteWorkbook';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
@@ -111,7 +112,7 @@ describe('BulkInviteUsers', () => {
 
   it('imports an .xlsx through the hidden file input', async () => {
     const { w } = await mountPage();
-    const data = await buildInviteWorkbook([
+    const data = await buildInviteWorkbook(INVITE_VOCABULARY, [
       {
         email: 'cy@acme.com',
         firstName: 'Cy',
@@ -218,7 +219,7 @@ describe('BulkInviteUsers undo', () => {
   it('undoes an .xlsx import in one step and keeps the undo steps before it', async () => {
     const { w } = await mountPage();
     await paste(w, 'bo@acme.com\tBo\tKim\tViewer');
-    const data = await buildInviteWorkbook([
+    const data = await buildInviteWorkbook(INVITE_VOCABULARY, [
       {
         email: 'cy@acme.com',
         firstName: 'Cy',

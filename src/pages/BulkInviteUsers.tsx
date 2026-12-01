@@ -27,16 +27,14 @@ import ColumnMappingPanel from 'components/ColumnMappingPanel';
 import DataGrid from 'components/DataGrid';
 import { useAgentTools } from 'composables/useAgentTools';
 import { useInviteDraftStorage } from 'composables/useInviteDraftStorage';
-import { INVITE_TITLES, InviteRowSchema } from 'contracts';
+import { INVITE_VOCABULARY } from 'contracts';
 import { normalizeInviteRow } from 'utils/draftRow';
 import { createInviteTools } from 'utils/inviteAgentTools';
+import { inviteColumns } from 'utils/inviteColumns';
 import { createInviteDraft, describeOutcome } from 'utils/inviteDraft';
 import { buildInviteWorkbook, readInviteWorkbook } from 'utils/inviteWorkbook';
-import { zodToColumnDefs } from 'utils/zodToColumnDefs';
 import { defineComponent, nextTick, ref, shallowRef, Transition } from 'vue';
-import type { GridApi, GridColumn } from 'utils/gridApi';
-import type { InviteDraft } from 'utils/inviteDraft';
-import type { InviteRowStatus } from 'utils/readyRows';
+import type { GridApi } from 'utils/gridApi';
 import type { VNode } from 'vue';
 
 // Mock directory: these emails already have accounts in the organisation.
@@ -45,15 +43,6 @@ const EXISTING_EMAILS: ReadonlySet<string> = new Set([
   'tom.lee@acme.com',
   'admin@acme.com',
 ]);
-
-const STATUS_CLASS: Record<InviteRowStatus, string> = {
-  Ready: 'text-success',
-  'Not ready': 'text-error',
-  'Needs review': 'text-warning font-semibold',
-  'Agent proposed': 'text-info font-semibold',
-};
-
-const STATUS_WIDTH = 215;
 
 const XLSX_TYPE =
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -66,44 +55,11 @@ const COMPACT_ALERT = {
   description: 'mt-0.5 text-xs text-muted',
 } as const;
 
-/** TanStack columns: Status first and pinned, then the contract's fields. */
-function gridColumns(draft: InviteDraft): Array<GridColumn> {
-  return [
-    {
-      id: 'status',
-      title: 'Status',
-      width: STATUS_WIDTH,
-      pinned: true,
-      editor: null,
-      paste: false,
-      export: false,
-      validate: () => null,
-      render: (row) => {
-        const status = draft.status(row);
-        return (
-          <span class="flex items-center gap-2">
-            <span class={STATUS_CLASS[status]}>{status}</span>
-            {status === 'Agent proposed' && (
-              <UButton
-                label="Confirm"
-                size="xs"
-                color="info"
-                variant="soft"
-                onClick={() => draft.confirm(row.id)}
-              />
-            )}
-          </span>
-        );
-      },
-    },
-    ...zodToColumnDefs(InviteRowSchema, { titles: INVITE_TITLES }),
-  ];
-}
-
 export default defineComponent({
   name: 'BulkInviteUsers',
   setup() {
     let grid: GridApi | null = null;
+    const vocabulary = INVITE_VOCABULARY;
     const fileInput = ref<HTMLInputElement | null>(null);
     const notice = ref<string | null>(null);
     const autoMatch = ref(true);
@@ -112,11 +68,12 @@ export default defineComponent({
     const animatePanels = ref(true);
 
     const draft = createInviteDraft(() => grid, {
+      vocabulary,
       existingEmails: EXISTING_EMAILS,
       // The draft survives a reload.
       store: useInviteDraftStorage(),
     });
-    const tools = createInviteTools(draft);
+    const tools = createInviteTools(draft, vocabulary);
     const { webmcp } = useAgentTools('scInvite', tools);
 
     function pasteParser(
@@ -190,7 +147,7 @@ export default defineComponent({
         size="xs"
         onClick={async () =>
           downloadXlsx(
-            await buildInviteWorkbook(),
+            await buildInviteWorkbook(vocabulary),
             'invite-users-template.xlsx',
           )
         }
@@ -204,7 +161,7 @@ export default defineComponent({
         size="xs"
         onClick={async () =>
           downloadXlsx(
-            await buildInviteWorkbook(grid?.getRows() ?? []),
+            await buildInviteWorkbook(vocabulary, grid?.getRows() ?? []),
             'invite-users.xlsx',
           )
         }
@@ -244,7 +201,8 @@ export default defineComponent({
     const gridProps = {
       data: [] as Array<Record<string, unknown>>,
       onSave: async () => draft.send(),
-      normalizeRow: normalizeInviteRow,
+      normalizeRow: (row: Record<string, unknown>) =>
+        normalizeInviteRow(row, vocabulary),
       onUserEdit: draft.edited,
       pasteParser,
       onReady: (api: GridApi) => {
@@ -258,7 +216,7 @@ export default defineComponent({
       toolbarActions,
     };
 
-    const columns = gridColumns(draft);
+    const columns = inviteColumns(draft, vocabulary);
 
     return (): VNode => (
       <div class="flex h-full flex-col">

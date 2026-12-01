@@ -1,4 +1,4 @@
-import { INVITE_GROUPS, INVITE_ROLES } from 'contracts';
+import { INVITE_VOCABULARY } from 'contracts';
 import ExcelJS from 'exceljs';
 import { describe, expect, it } from 'vite-plus/test';
 import { buildInviteWorkbook, readInviteWorkbook } from './inviteWorkbook';
@@ -11,9 +11,9 @@ async function load(data: ArrayBuffer) {
 
 describe('buildInviteWorkbook', () => {
   it('notes each header with its rules and validates only the Role column', async () => {
-    const sheet = (await load(await buildInviteWorkbook())).getWorksheet(
-      'Invites',
-    );
+    const sheet = (
+      await load(await buildInviteWorkbook(INVITE_VOCABULARY))
+    ).getWorksheet('Invites');
 
     const noteText = (address: string) => {
       const { note } = sheet.getCell(address);
@@ -25,8 +25,8 @@ describe('buildInviteWorkbook', () => {
       'Email (required)\nA valid email address, unique in this sheet.',
       'First Name (required)\nUp to 100 characters.',
       'Last Name (required)\nUp to 100 characters.',
-      `Role (required)\nPick from the list: ${INVITE_ROLES.join(', ')}.`,
-      `Groups (optional)\nSeparate with "; ". Allowed: ${INVITE_GROUPS.join('; ')}.`,
+      'Role (required)\nPick from the list: Account Admin, Assessment Manager, Responder, Viewer.',
+      'Groups (optional)\nSeparate with "; ". Allowed: Vietnam Suppliers; Bangladesh Suppliers; Apparel; Electronics.',
     ]);
 
     const role = sheet.getCell('D2').dataValidation;
@@ -59,7 +59,11 @@ describe('buildInviteWorkbook', () => {
         groups: 'Apparel; Electronics',
       },
     ];
-    expect(await readInviteWorkbook(await buildInviteWorkbook(rows))).toEqual({
+    expect(
+      await readInviteWorkbook(
+        await buildInviteWorkbook(INVITE_VOCABULARY, rows),
+      ),
+    ).toEqual({
       headers: ['Email', 'First Name', 'Last Name', 'Role', 'Groups'],
       rows: [
         ['a@acme.com', 'Ann', 'Lee', 'Viewer', ''],

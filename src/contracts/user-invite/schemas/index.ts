@@ -6,29 +6,56 @@ import { z } from 'zod';
  * Mirrors the single-invite contract in sc-shared-contracts
  * (`InviteManagedProfileRequestSchema`, `POST /profiles`) with two
  * deliberate simplifications so one row fits one spreadsheet line:
- * - `role` is a role NAME from a closed list (the real contract takes
- *   `roleId`); names would be resolved to ids at send time.
+ * - `role` is a role NAME (the real contract takes `roleId`); names would
+ *   be resolved to ids at send time.
  * - `groups` is a "; "-separated list of group NAMES (the real contract
  *   takes `groupIds[]`); one spreadsheet cell holds several groups.
- *   `parseInviteGroups` splits it; each name must be in `INVITE_GROUPS`.
- * `grantableRoleIds` is out of scope. SC15-706 does not define its
- * template, so these columns are an assumption.
+ *   `parseInviteGroups` splits it.
+ * Which names exist and which the inviter may assign is the
+ * `InviteVocabulary`, not this schema. `grantableRoleIds` is out of scope.
+ * SC15-706 does not define its template, so these columns are an assumption.
  */
-export const INVITE_ROLES = [
+const INVITE_ROLES = [
   'Account Admin',
   'Assessment Manager',
   'Responder',
   'Viewer',
 ] as const;
 
-export const INVITE_GROUPS = [
+const INVITE_GROUPS = [
   'Vietnam Suppliers',
   'Bangladesh Suppliers',
   'Apparel',
   'Electronics',
 ] as const;
 
-const InviteRoleEnum = z.enum(INVITE_ROLES);
+const NamesSchema = z.array(z.string()).readonly();
+
+/**
+ * The role and group names an invite draft works with. The line parser
+ * reads `known`, so changing who invites never changes how a pasted line
+ * splits. The grid's choices, the Excel template, the agent tools and the
+ * ready-row check read `assignable`.
+ */
+const InviteVocabularySchema = z.object({
+  /** Every role and group that exists. */
+  known: z.object({ roles: NamesSchema, groups: NamesSchema }),
+  /** What the inviter may grant. */
+  assignable: z.object({ roles: NamesSchema, groups: NamesSchema }),
+  /** Roles that may hold groups (SC15-766: none with ADMINISTER_GROUPS). */
+  groupMemberRoles: NamesSchema,
+  /** False when the inviter may assign no group at all. */
+  groupsColumn: z.boolean(),
+});
+export type InviteVocabulary = z.infer<typeof InviteVocabularySchema>;
+
+/** Until the server supplies it: every name known and assignable. */
+export const INVITE_VOCABULARY: InviteVocabulary = {
+  known: { roles: INVITE_ROLES, groups: INVITE_GROUPS },
+  assignable: { roles: INVITE_ROLES, groups: INVITE_GROUPS },
+  groupMemberRoles: INVITE_ROLES,
+  groupsColumn: true,
+};
 
 /** Split a "; "-separated groups cell into trimmed, non-empty names. */
 export function parseInviteGroups(value: unknown): Array<string> {
@@ -53,7 +80,7 @@ export const InviteRowSchema = z.object({
   email: z.string().email(),
   firstName: z.string().min(INVITE_NAME_LENGTH.min).max(INVITE_NAME_LENGTH.max),
   lastName: z.string().min(INVITE_NAME_LENGTH.min).max(INVITE_NAME_LENGTH.max),
-  role: InviteRoleEnum,
+  role: z.string().min(1),
   groups: z.string().nullable(),
 });
 

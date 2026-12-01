@@ -8,7 +8,7 @@ import {
 import { draftFields, needsReview } from 'utils/draftRow';
 import { checkReadyRows } from 'utils/readyRows';
 import { shallowRef } from 'vue';
-import type { InviteField } from 'contracts';
+import type { InviteField, InviteVocabulary } from 'contracts';
 import type {
   ColumnMapping,
   TableMapping,
@@ -22,8 +22,8 @@ import type { ShallowRef } from 'vue';
  * PROTOTYPE — the invite draft (CONTEXT.md): every rule about who may change
  * which rows, behind one interface. The page and the agent tools are thin
  * adapters over it; rows themselves live behind the `GridApi` seam
- * (`useDataGrid`'s `api`, built with `normalizeRow: normalizeInviteRow`, so
- * the grid normalizes every row the draft writes).
+ * (`useDataGrid`'s `api`, whose `normalizeRow` runs `normalizeInviteRow` with
+ * the draft's vocabulary, so the grid normalizes every row the draft writes).
  *
  * Who writes:
  * - `add`, `update` and `remove` are the agent's writes (the grid's agent
@@ -120,13 +120,18 @@ export interface InviteDraftStore {
 export function createInviteDraft(
   grid: () => GridApi | null,
   {
+    vocabulary,
     existingEmails,
     store,
-  }: { existingEmails: ReadonlySet<string>; store?: InviteDraftStore },
+  }: {
+    vocabulary: InviteVocabulary;
+    existingEmails: ReadonlySet<string>;
+    store?: InviteDraftStore;
+  },
 ) {
   let pending = store?.restored ?? null;
   const agentProposed = new Set<string>();
-  let checked = checkReadyRows([], existingEmails, agentProposed);
+  let checked = checkReadyRows([], vocabulary, existingEmails, agentProposed);
   const held: ShallowRef<HeldTable | null> = shallowRef(null);
 
   const api = (): GridApi => {
@@ -146,7 +151,12 @@ export function createInviteDraft(
     if (!g) {
       return checked.errors;
     }
-    checked = checkReadyRows(g.getRows(), existingEmails, agentProposed);
+    checked = checkReadyRows(
+      g.getRows(),
+      vocabulary,
+      existingEmails,
+      agentProposed,
+    );
     g.showErrors(checked.errors);
     store?.save(g.getRows(), [...agentProposed]);
     return checked.errors;
@@ -181,12 +191,12 @@ export function createInviteDraft(
     const wasReview = new Set(
       patches.flatMap((p) => {
         const row = rowById(p.id);
-        return row !== undefined && needsReview(row) ? [p.id] : [];
+        return row !== undefined && needsReview(row, vocabulary) ? [p.id] : [];
       }),
     );
     const result = api().updateRows(patches);
     for (const id of result.updated) {
-      if (wasReview.has(id) && !needsReview(rowById(id) ?? {})) {
+      if (wasReview.has(id) && !needsReview(rowById(id) ?? {}, vocabulary)) {
         agentProposed.add(id);
       }
     }
@@ -203,7 +213,10 @@ export function createInviteDraft(
     // replace it with an unmarked copy.
     const refused = ids.filter((id) => {
       const row = rowById(id);
-      return row !== undefined && (needsReview(row) || agentProposed.has(id));
+      return (
+        row !== undefined &&
+        (needsReview(row, vocabulary) || agentProposed.has(id))
+      );
     });
     if (refused.length > 0) {
       throw new Error(

@@ -1,4 +1,5 @@
 import { useDataGrid } from 'composables/useDataGrid';
+import { INVITE_VOCABULARY } from 'contracts';
 import { normalizeInviteRow } from 'utils/draftRow';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { effectScope } from 'vue';
@@ -19,11 +20,12 @@ function setup(store?: InviteDraftStore) {
       data: [],
       columns: [],
       onSave: vi.fn(),
-      normalizeRow: normalizeInviteRow,
+      normalizeRow: (row) => normalizeInviteRow(row, INVITE_VOCABULARY),
       onUserEdit: (ids) => draft.edited(ids),
     }),
   );
   const draft = createInviteDraft(() => grid.api, {
+    vocabulary: INVITE_VOCABULARY,
     existingEmails: new Set(['jane.doe@acme.com']),
     store,
   });

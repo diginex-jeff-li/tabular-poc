@@ -1,9 +1,9 @@
-import { INVITE_GROUPS, InviteRowSchema, parseInviteGroups } from 'contracts';
+import { InviteRowSchema, parseInviteGroups } from 'contracts';
 import { needsReview } from 'utils/draftRow';
 import { fieldProblems } from 'utils/gridApi';
+import { z } from 'zod';
+import type { InviteVocabulary } from 'contracts';
 import type { FieldProblem, GridSaveError } from 'utils/gridApi';
-
-const ALLOWED_GROUPS: ReadonlySet<string> = new Set(INVITE_GROUPS);
 
 export const INVITE_ROW_STATUSES = [
   'Ready',
@@ -25,6 +25,9 @@ const AGENT_PROPOSED: FieldProblem = {
   message: 'Agent proposed: confirm or edit this row before sending',
 };
 
+const outOfScope = (names: ReadonlyArray<string>) =>
+  `You can't assign ${names.join(', ')}`;
+
 /**
  * PROTOTYPE — the "server" check for bulk invite (SC15-706).
  *
@@ -35,10 +38,11 @@ const AGENT_PROPOSED: FieldProblem = {
  *   guessing (reported once, instead of field errors)
  * - agent proposed: the agent resolved a needs-review row and no person has
  *   confirmed or edited it yet (`agentProposed`, owned by the invite draft module)
- * - not ready: the row fails `InviteRowSchema` (email format, names, role
- *   list), names a group not in the "; "-separated group list, repeats an
- *   email within the invite draft (case-insensitive), or uses an email that
- *   already belongs to a user in the organisation
+ * - not ready: the row fails `InviteRowSchema` (email format, names), names
+ *   a role or a group not in the vocabulary, or one the inviter may not
+ *   assign (`You can't assign <name>`), repeats an email within the invite
+ *   draft (case-insensitive), or uses an email that already belongs to a
+ *   user in the organisation
  * - ready
  *
  * Values are trimmed first, as a spreadsheet import would. Errors carry
@@ -47,12 +51,42 @@ const AGENT_PROPOSED: FieldProblem = {
  */
 export function checkReadyRows(
   rows: ReadonlyArray<Record<string, unknown>>,
+  vocabulary: InviteVocabulary,
   existingEmails: ReadonlySet<string>,
   agentProposed: ReadonlySet<string>,
 ): ReadyRowCheck {
   const errors: Array<GridSaveError> = [];
   const statuses = new Map<string, InviteRowStatus>();
   const firstRowByEmail = new Map<string, number>();
+  const { known, assignable } = vocabulary;
+  const knownRoles: ReadonlySet<unknown> = new Set(known.roles);
+  const knownGroups: ReadonlySet<string> = new Set(known.groups);
+  const assignableGroups: ReadonlySet<string> = new Set(assignable.groups);
+  const RowSchema = InviteRowSchema.extend({
+    role: z.enum(assignable.roles, {
+      error: ({ input }) =>
+        knownRoles.has(input) ? outOfScope([String(input)]) : undefined,
+    }),
+  });
+
+  function groupProblems(groups: unknown): Array<FieldProblem> {
+    const problems: Array<FieldProblem> = [];
+    const names = parseInviteGroups(groups);
+    const unknown = names.filter((g) => !knownGroups.has(g));
+    if (unknown.length > 0) {
+      problems.push({
+        field: 'groups',
+        message: `Unknown group(s): ${unknown.join(', ')}`,
+      });
+    }
+    const unassignable = names.filter(
+      (g) => knownGroups.has(g) && !assignableGroups.has(g),
+    );
+    if (unassignable.length > 0) {
+      problems.push({ field: 'groups', message: outOfScope(unassignable) });
+    }
+    return problems;
+  }
 
   function sendProblems(
     raw: Record<string, unknown>,
@@ -72,19 +106,11 @@ export function checkReadyRows(
           ? null
           : trimmed.groups,
     };
-    const result = InviteRowSchema.safeParse(candidate);
+    const result = RowSchema.safeParse(candidate);
     if (!result.success) {
       problems.push(...fieldProblems(result.error));
     }
-    const unknownGroups = parseInviteGroups(candidate.groups).filter(
-      (g) => !ALLOWED_GROUPS.has(g),
-    );
-    if (unknownGroups.length > 0) {
-      problems.push({
-        field: 'groups',
-        message: `Unknown group(s): ${unknownGroups.join(', ')}`,
-      });
-    }
+    problems.push(...groupProblems(candidate.groups));
 
     const email =
       typeof candidate.email === 'string' ? candidate.email.toLowerCase() : '';
@@ -114,7 +140,7 @@ export function checkReadyRows(
     rowId: string,
     row: number,
   ): { status: InviteRowStatus; problems: Array<FieldProblem> } {
-    if (needsReview(raw)) {
+    if (needsReview(raw, vocabulary)) {
       const field =
         Object.keys(raw).find(
           (k) => k !== 'id' && raw[k] !== null && raw[k] !== undefined,
