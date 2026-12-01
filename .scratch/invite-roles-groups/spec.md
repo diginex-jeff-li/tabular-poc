@@ -71,7 +71,7 @@ Out of scope:
 
 ## Delivery
 
-Nine PRs. Each lands on its own and ends in checks that pass or fail. Tickets are in `issues/`.
+Ten PRs. Each lands on its own and ends in checks that pass or fail. Tickets are in `issues/`.
 
 ```mermaid
 graph LR
@@ -87,6 +87,7 @@ graph LR
   06 --> 08[08 send to server]
   07 --> 08
   08 --> 09[09 deploy Node container]
+  10[10 Vitest Browser Mode]
 ```
 
 | PR | Branches from | Files it may touch | Review-gated |
@@ -100,8 +101,9 @@ graph LR
 | 07 | 04 + 05 | `src/utils/readyRows.ts`, `src/utils/inviteColumns.tsx`, tests, `.omp/skills/verify-sc-grid/features/**` | yes |
 | 08 | 06 + 07 | `server/**`, `src/utils/{inviteApi,inviteDraft}.ts`, `src/pages/BulkInviteUsers.tsx`, tests, `.omp/skills/verify-sc-grid/features/**`, `CONTEXT.md` | yes |
 | 09 | 08 | `/opt/sc-grid/**` on the VM, `.omp/skills/verify-sc-grid/SKILL.md`, `AGENTS.md` | operator runs the restart |
+| 10 | trunk | `vite.config.ts`, `package.json`, `pnpm-lock.yaml`, `tsconfig.json`, `knip.json`, `AGENTS.md`, six component/composable test files (not `src/pages/BulkInviteUsers.test.ts`) | no |
 
-01 and 02 are independent and can run at once. So can 03 and 05. 06 and 07 both edit the ready-row check, so whichever lands second rebases.
+01 and 02 are independent and can run at once. So can 03 and 05, and 04 and 10 (10 leaves the page test to 04 and moves it to the browser afterwards). 06 and 07 both edit the ready-row check, so whichever lands second rebases.
 
 ## Verification
 
