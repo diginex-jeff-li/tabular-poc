@@ -9,8 +9,8 @@ areas:
   tools via WebMCP.
 
 One package at the repo root: a Vue 3.5 + TSX admin app (port 3500) on Vite+
-(Vite 8), Nuxt UI v4 and Tailwind v4. The shared Zod schemas live in
-`src/contracts/`.
+(Vite 8), Nuxt UI v4 and Tailwind v4, with a Nitro + Effect API over SQLite in
+`server/`. The shared Zod schemas live in `src/contracts/`.
 
 ## Prerequisites
 
@@ -20,8 +20,9 @@ One package at the repo root: a Vue 3.5 + TSX admin app (port 3500) on Vite+
 ## Quick Start
 
 ```bash
-pnpm install          # install deps
-pnpm dev              # dev server (port 3500)
+pnpm install                            # install deps
+pnpm exec playwright install chromium   # once: headless Chromium for browser tests
+pnpm dev                                # dev server: app + API (port 3500)
 ```
 
 Open <http://localhost:3500> for the compliance library grid, or
@@ -31,9 +32,12 @@ Open <http://localhost:3500> for the compliance library grid, or
 
 ```bash
 pnpm install          # install deps
-pnpm dev              # dev server (port 3500)
-pnpm build            # vp build → dist/
-pnpm test             # vp test run (every test, one config)
+pnpm exec playwright install chromium  # once: headless Chromium for browser tests
+pnpm dev              # dev server: app + API (port 3500)
+pnpm build            # vp build → .output/ (Nitro: app + API in one server)
+node .output/server/index.mjs  # serve the build (PORT, SC_GRID_DATA_DIR)
+pnpm test             # vp test run (every project: browser, unit, happy-dom)
+pnpm exec vp test run --project browser  # one project (browser | unit | happy-dom)
 pnpm lint             # vp lint (Oxlint)
 pnpm fmt              # vp fmt (Oxfmt) on TypeScript files
 pnpm typecheck        # tsc --noEmit
@@ -54,12 +58,13 @@ Vue 3.5 + Vite+ (Vite 8) + TSX (NOT SFCs) + Nuxt UI v4 + Tailwind v4.
 - Vite resolve aliases (mirrored in `tsconfig.json` paths): `components`,
   `composables`, `utils`, and `contracts` → `src/contracts`. Everything else
   under `src/` is imported by relative path.
-- `vite.config.ts` is the only config: app, `test` (happy-dom), `lint`, `fmt`
-  and `staged`.
+- `vite.config.ts` is the only config: app, `nitro` (the server), `test`
+  (projects: `browser` in headless Chromium, `unit` on Node, `happy-dom`),
+  `lint`, `fmt` and `staged`. See AGENTS.md for which tests run where.
 
 ### Contracts (`src/contracts/`)
 
-Zod schemas only (no oRPC — backend was removed for the prototype), imported as
+Zod schemas only (no oRPC), shared by the grid and the server, imported as
 `'contracts'`. Per-resource folders hold `schemas/` behind a barrel `index.ts`;
 `src/contracts/index.ts` aggregates them. The save result every `onSave`
 returns is the grid's `GridSaveResponse` (`utils/gridApi.ts`), not a contract.
