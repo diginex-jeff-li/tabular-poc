@@ -30,6 +30,22 @@ pnpm agents:check     # validate AGENTS.md documents essential commands
 pnpm validate         # lint + typecheck + test + knip (full gate)
 ```
 
+### Deploy (`https://sc-grid.dev.dgnx.org`)
+
+`/opt/sc-grid/docker-compose.yml` runs the Nitro build in `node:26.12.1-alpine`
+behind the shared Traefik (`traefik-net`), with the SQLite database on the
+`sc-grid-data` volume. `sudo` asks for a password, so the operator runs the
+restart:
+
+```bash
+pnpm build && rsync -a --delete .output/ /opt/sc-grid/app/
+sudo docker compose -f /opt/sc-grid/docker-compose.yml up -d --force-recreate
+curl -fsS https://sc-grid.dev.dgnx.org/api/health
+```
+
+Rollback to the static build: `sudo docker compose -f
+/opt/sc-grid/docker-compose.static.yml up -d --force-recreate`.
+
 ## Architecture
 
 Vue 3.5 + Vite+ (Vite 8) + TSX (NOT SFCs) + Nuxt UI v4 + Tailwind v4.

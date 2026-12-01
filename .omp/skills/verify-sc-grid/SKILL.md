@@ -102,7 +102,7 @@ Runs never share state. Each launch takes a new free port, which is a new browse
 
 ## Deployed instance
 
-`https://sc-grid.dev.dgnx.org` serves the last deployed build (static files from `/opt/sc-grid/site`). To smoke-test a deploy, check that every file in the local `dist/` matches the live site byte for byte, then drive the same recipes against that URL. The invite draft lives in the browser's localStorage for that origin and persists across runs in omp's shared Chromium. Start by confirming `0 rows`, or clear the draft through the page's `Clear` button.
+`https://sc-grid.dev.dgnx.org` serves the last deployed build: the Nitro server from `/opt/sc-grid/app` in a Node container, with its SQLite database on the `sc-grid-data` volume (AGENTS.md, Deploy). Doctor for it is `curl -fsS https://sc-grid.dev.dgnx.org/api/health` (all migration ids listed). To smoke-test a deploy, check that every file in the local `.output/public/` matches the live site byte for byte, then drive the same recipes against that URL. Its database persists across runs: an email sent there stays a pending invitation, so use fresh emails each run. The invite draft lives in the browser's localStorage for that origin and persists across runs in omp's shared Chromium. Start by confirming `0 rows`, or clear the draft through the page's `Clear` button.
 
 ## Maintenance
 
