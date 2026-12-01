@@ -385,7 +385,13 @@ export default defineComponent({
         })}
         style={{ height: `${ROW_HEIGHT}px` }}
         onPointerdown={onPointerdown}
-        onPointerenter={() => selection.enter(pos())}
+        // Only a held primary button drags: a mouse merely passing over (its
+        // release lost outside the page) must not grow the range.
+        onPointerenter={(e: PointerEvent) => {
+          if (e.buttons & 1) {
+            selection.enter(pos());
+          }
+        }}
         onDblclick={() => props.ctx.startEdit(pos(), null)}
       >
         {editing.value ? renderEditor() : renderValue()}

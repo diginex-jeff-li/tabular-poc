@@ -100,6 +100,12 @@ export function useColumnLayout(
     'pointermove',
     (e: PointerEvent) => {
       const press = pressed.value;
+      if (press && (e.buttons & 1) === 0) {
+        // The release was lost (let go outside the page): no move.
+        pressed.value = null;
+        over.value = null;
+        return;
+      }
       if (!press || Math.abs(e.clientX - press.x) < MOVE_THRESHOLD) {
         return;
       }

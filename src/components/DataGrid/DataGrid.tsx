@@ -360,6 +360,18 @@ export default defineComponent({
       order,
     });
     useEventListener(window, 'pointerup', interaction.release);
+    // A move with the primary button up while a drag runs means its release
+    // was lost (let go outside the page): end the drag as a release would.
+    useEventListener(
+      window,
+      'pointermove',
+      (e: PointerEvent) => {
+        if ((e.buttons & 1) === 0 && selection.dragging.value) {
+          interaction.release();
+        }
+      },
+      { passive: true },
+    );
 
     /**
      * Scrolls the least distance that shows the whole cell, right of the

@@ -93,9 +93,16 @@ async function pointerDown(
       bubbles: true,
       cancelable: true,
       button: 0,
+      buttons: 1,
       ...init,
     }),
   );
+  await flushPromises();
+}
+
+/** The pointer enters `target`, with the primary button held unless `buttons` says otherwise. */
+async function pointerEnter(target: { element: Element }, buttons = 1) {
+  target.element.dispatchEvent(new PointerEvent('pointerenter', { buttons }));
   await flushPromises();
 }
 
@@ -298,10 +305,30 @@ describe('DataGrid selection', () => {
     const filter = w.get('input[aria-label="Filter Topic"]');
     await pointerDown(filter);
     await filter.trigger('mousedown', { button: 0 });
-    await cell(w, 'r2', 'risk').trigger('pointerenter');
+    await pointerEnter(cell(w, 'r2', 'risk'));
 
     expect(cell(w, 'r1', 'topic').attributes('aria-selected')).toBe('true');
     expect(cell(w, 'r2', 'risk').attributes('aria-selected')).toBe('false');
+  });
+
+  it('a pointer passing over cells with no button held never grows the range', async () => {
+    const { wrapper: w } = await mountGrid();
+    await pointerDown(cell(w, 'r1', 'topic'));
+    // A mouse that is only hovering (its press was released elsewhere).
+    await pointerEnter(cell(w, 'r3', 'topic'), 0);
+
+    expect(cell(w, 'r1', 'topic').attributes('aria-selected')).toBe('true');
+    expect(cell(w, 'r3', 'topic').attributes('aria-selected')).toBe('false');
+  });
+
+  it('a move with no button held ends a drag whose release was lost', async () => {
+    const { wrapper: w } = await mountGrid();
+    await pointerDown(cell(w, 'r1', 'topic'));
+    window.dispatchEvent(new PointerEvent('pointermove', { buttons: 0 }));
+    await flushPromises();
+    await pointerEnter(cell(w, 'r3', 'topic'));
+
+    expect(cell(w, 'r3', 'topic').attributes('aria-selected')).toBe('false');
   });
 
   it('selects a whole column from its header title', async () => {
@@ -831,7 +858,7 @@ describe('DataGrid fill handle', () => {
     );
 
     await pointerDown(cell(w, 'r1', 'risk').get('[data-fill-handle]'));
-    await cell(w, 'r3', 'risk').trigger('pointerenter');
+    await pointerEnter(cell(w, 'r3', 'risk'));
     expect(cell(w, 'r3', 'topic').classes()).toContain('outline-dashed');
     await release();
 
@@ -903,7 +930,7 @@ describe('DataGrid column layout', () => {
 
     await paste(root(w).element, 'High\tFire');
     await pointerDown(cell(w, 'r1', 'risk').get('[data-fill-handle]'));
-    await cell(w, 'r2', 'risk').trigger('pointerenter');
+    await pointerEnter(cell(w, 'r2', 'risk'));
     await release();
 
     await toggleColumn('Topic');
