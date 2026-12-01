@@ -96,7 +96,7 @@ graph LR
 | 03 | 01 + 02 | `server/**`, new `src/contracts/user-invite/api.ts` (request and response schemas, built on 02's `InviteVocabulary`) | no |
 | 04 | 02 + 03 | `src/pages/BulkInviteUsers.tsx`, new `src/utils/inviteApi.ts`, `src/utils/inviteDraft.ts`, `src/contracts/user-invite/**`, tests, `CONTEXT.md` | no |
 | 05 | 02 | `src/utils/gridApi.ts`, `src/components/DataGrid/{GridCell,HeaderCell}.tsx`, `src/utils/inviteColumns.tsx`, tests | yes |
-| 06 | 04 + 05 | `src/pages/BulkInviteUsers.tsx`, new `src/components/ProfileSwitcher/`, `src/utils/{inviteApi,inviteDraft,readyRows}.ts`, tests, `.omp/skills/verify-sc-grid/features/**` | yes |
+| 06 | 04 + 05 | `src/pages/BulkInviteUsers.tsx`, new `src/components/ProfileSwitcher/`, `src/utils/{inviteApi,inviteDraft,readyRows,inviteAgentTools}.ts`, `src/utils/inviteColumns.tsx`, tests, `.omp/skills/verify-sc-grid/features/**` | yes |
 | 07 | 04 + 05 | `src/utils/readyRows.ts`, `src/utils/inviteColumns.tsx`, tests, `.omp/skills/verify-sc-grid/features/**` | yes |
 | 08 | 06 + 07 | `server/**`, `src/utils/{inviteApi,inviteDraft}.ts`, `src/pages/BulkInviteUsers.tsx`, tests, `.omp/skills/verify-sc-grid/features/**`, `CONTEXT.md` | yes |
 | 09 | 08 | `/opt/sc-grid/**` on the VM, `.omp/skills/verify-sc-grid/SKILL.md`, `AGENTS.md` | operator runs the restart |
