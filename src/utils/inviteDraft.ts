@@ -584,24 +584,33 @@ export function createInviteDraft(
   /**
    * Sent rows leave the draft (it holds what has not been sent yet). A row
    * edited while Send was in flight was sent with its old values, so it
-   * stays as a change still to send. Returns the ids that left.
+   * stays as a change still to send. A row a person deleted meanwhile has
+   * left already. Returns every sent id that is no longer in the draft, so
+   * the grid drops them from its saved state too.
    */
   function leave(batch: ReadonlyArray<Row & { id: string }>): Array<string> {
-    const unchanged = batch.flatMap((sent) => {
+    const gone: Array<string> = [];
+    const unchanged: Array<string> = [];
+    for (const sent of batch) {
       const now = rowById(sent.id);
-      return now !== undefined &&
+      if (now === undefined) {
+        gone.push(sent.id);
+      } else if (
         JSON.stringify(draftFields(now)) === JSON.stringify(draftFields(sent))
-        ? [sent.id]
-        : [];
-    });
+      ) {
+        unchanged.push(sent.id);
+      }
+    }
     if (unchanged.length > 0) {
       api().deleteRows(unchanged);
-      for (const id of unchanged) {
-        agentProposed.delete(id);
-      }
+    }
+    for (const id of [...gone, ...unchanged]) {
+      agentProposed.delete(id);
+    }
+    if (unchanged.length > 0) {
       paint();
     }
-    return unchanged;
+    return [...gone, ...unchanged];
   }
 
   return {

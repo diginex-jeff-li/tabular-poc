@@ -344,6 +344,28 @@ describe('invite draft', () => {
       expect(store.saved?.rows).toEqual([]);
     });
 
+    it('a sent row deleted while Send waits for the server is not an unsent delete', async () => {
+      const answered = Promise.withResolvers<void>();
+      const post = vi.fn<PostInvitations>(async (rows) => {
+        await answered.promise;
+        return { stored: rows.length };
+      });
+      const { draft, grid, personDeletes, send } = setup(
+        undefined,
+        fakeLookup(),
+        post,
+      );
+      const [id] = grid.api.importRows([ann]);
+      const sending = send();
+      await vi.waitFor(() => expect(post).toHaveBeenCalled());
+      personDeletes([id]);
+      answered.resolve();
+
+      expect(await sending).toMatchObject({ saved: 1 });
+      expect(draft.rows()).toEqual([]);
+      expect(grid.dirtyCount.value).toBe(0);
+    });
+
     it("an agent's whole-line row is looked up by the email it splits into", async () => {
       const { draft } = setup();
       await draft.add([{ email: 'jane.doe@acme.com Jane Doe Viewer' }]);
