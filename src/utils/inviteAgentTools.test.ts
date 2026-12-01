@@ -1,12 +1,13 @@
 import { useDataGrid } from 'composables/useDataGrid';
 import { normalizeInviteRow } from 'utils/draftRow';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
-import { effectScope } from 'vue';
+import { effectScope, nextTick, shallowRef } from 'vue';
 import { z } from 'zod';
 import { createInviteTools } from './inviteAgentTools';
 import { createInviteDraft } from './inviteDraft';
 import { TEST_VOCABULARY } from './testVocabulary';
 import type { LookupTaken } from './inviteDraft';
+import type { InviteVocabulary } from 'contracts';
 import type { EffectScope } from 'vue';
 
 // Tool contract only: names, schemas, argument handling and output shapes.
@@ -27,25 +28,28 @@ const fakeLookup: LookupTaken = async (emails) => {
 function setup(lookupTaken = fakeLookup) {
   const scope = effectScope();
   scopes.push(scope);
-  const grid = scope.run(() =>
-    useDataGrid({
+  // The signed-in profile's vocabulary; a test switches profile by setting it.
+  const vocabulary = shallowRef(TEST_VOCABULARY);
+  const { grid, draft } = scope.run(() => {
+    const grid = useDataGrid({
       data: [],
       columns: [],
       onSave: vi.fn(),
-      normalizeRow: (row) => normalizeInviteRow(row, TEST_VOCABULARY),
+      normalizeRow: (row) => normalizeInviteRow(row, vocabulary.value),
       onUserEdit: (ids) => draft.edited(ids),
-    }),
-  );
-  const draft = createInviteDraft(() => grid.api, {
-    vocabulary: TEST_VOCABULARY,
-    lookupTaken,
+    });
+    const draft = createInviteDraft(() => grid.api, {
+      vocabulary: () => vocabulary.value,
+      lookupTaken,
+    });
+    return { grid, draft };
   });
-  const tools = createInviteTools(draft, TEST_VOCABULARY);
+  const tools = createInviteTools(draft, () => vocabulary.value);
   const call = (name: string, args: Record<string, unknown> = {}) =>
     tools.find((t) => t.name === name).execute(args) as Promise<
       Record<string, unknown>
     >;
-  return { grid, draft, tools, call };
+  return { grid, draft, tools, call, vocabulary };
 }
 
 const person = {
@@ -87,8 +91,48 @@ describe('invite agent tools', () => {
     expect(item.required ?? []).toEqual([]);
     expect(item.properties.email).not.toHaveProperty('format');
     expect(item.properties.role).not.toHaveProperty('enum');
-    expect(item.properties.role.description).toContain('Account Admin');
-    expect(item.properties.groups.description).toContain('Vietnam Suppliers');
+    expect(item.properties.role.description).toContain('get_invite_form');
+    expect(item.properties.groups.description).toContain('get_invite_form');
+  });
+
+  it('names no role or group in any tool contract: WebMCP fixes it at registration', () => {
+    const contracts = JSON.stringify(
+      setup().tools.map(({ execute: _execute, ...contract }) => contract),
+    );
+    const names = [
+      ...TEST_VOCABULARY.known.roles,
+      ...TEST_VOCABULARY.known.groups,
+    ];
+    expect(names.filter((name) => contracts.includes(name))).toEqual([]);
+  });
+
+  it('get_invite_form and the errors follow the vocabulary the getter returns now', async () => {
+    const { call, vocabulary } = setup();
+    await call('add_rows', { rows: [{ ...person, groups: 'Electronics' }] });
+    expect(await call('get_invite_form')).toMatchObject({
+      roles: TEST_VOCABULARY.assignable.roles,
+      groups: TEST_VOCABULARY.assignable.groups,
+    });
+    expect(await call('validate')).toEqual({ totalErrors: 0, errors: [] });
+
+    const scoped: InviteVocabulary = {
+      ...TEST_VOCABULARY,
+      assignable: {
+        roles: ['Assessment Manager', 'Responder', 'Viewer'],
+        groups: ['Apparel', 'Vietnam Suppliers'],
+      },
+    };
+    vocabulary.value = scoped;
+    await nextTick();
+
+    expect(await call('get_invite_form')).toMatchObject({
+      roles: ['Assessment Manager', 'Responder', 'Viewer'],
+      groups: ['Apparel', 'Vietnam Suppliers'],
+    });
+    expect(await call('validate')).toMatchObject({
+      totalErrors: 1,
+      errors: [{ field: 'groups', message: "You can't assign Electronics" }],
+    });
   });
 
   it('results match their outputSchema even when rows hold invalid data', async () => {
@@ -232,11 +276,9 @@ describe('invite agent tools', () => {
       'Lee',
       'Viewer',
     ]);
-    draft.paste(
-      [header, ...body].map((r) => r.join('\t')).join('\n'),
-      { autoMatch: true },
-      () => [],
-    );
+    draft.paste([header, ...body].map((r) => r.join('\t')).join('\n'), {
+      autoMatch: true,
+    });
 
     const read = await call('read_pasted_table');
     expect(read).toMatchObject({ pending: true, headers: header, rowCount: 8 });

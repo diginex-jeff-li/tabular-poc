@@ -9,24 +9,24 @@ import AutoImport from 'unplugin-auto-import/vite';
 import { defineConfig, lazyPlugins } from 'vite-plus';
 import { playwright } from 'vite-plus/test/browser-playwright';
 
-/** Component tests that need layout, real clipboard events and focus. */
+/**
+ * Tests that need a DOM: layout, real clipboard events and focus, or a grid
+ * that listens on `window` (the draft and agent tools build one in an
+ * effectScope).
+ */
 const BROWSER_TESTS = [
   'src/components/DataGrid/DataGrid.test.ts',
   'src/components/DataGrid/GridCell.test.ts',
   'src/composables/useDataGrid.test.ts',
+  'src/composables/useGridInteraction.test.ts',
   'src/components/ColumnMappingPanel/ColumnMappingPanel.test.ts',
   'src/components/Application/Application.test.ts',
-  'src/utils/test-infra.test.ts',
-];
-/**
- * Tests that still need a DOM and are not yet in the browser project: the
- * page, and grids the draft and agent tools build in an effectScope.
- */
-const HAPPY_DOM_TESTS = [
   'src/pages/BulkInviteUsers.test.ts',
-  'src/composables/useGridInteraction.test.ts',
+  'src/pages/BulkInviteUsers.profile.test.ts',
   'src/utils/inviteAgentTools.test.ts',
+  'src/utils/inviteColumns.test.ts',
   'src/utils/inviteDraft.test.ts',
+  'src/utils/test-infra.test.ts',
 ];
 
 /**
@@ -90,6 +90,9 @@ export default defineConfig({
         test: {
           name: 'browser',
           include: BROWSER_TESTS,
+          // Files share one clipboard, and only the focused document may
+          // write it, so two files pasting at once fail or swap texts.
+          fileParallelism: false,
           // The app's styles, so the grid lays out as on the page.
           setupFiles: ['src/styles/tailwind.css'],
           browser: {
@@ -110,18 +113,7 @@ export default defineConfig({
           name: 'unit',
           environment: 'node',
           include: ['src/**/*.test.ts', 'server/**/*.test.ts'],
-          exclude: [...BROWSER_TESTS, ...HAPPY_DOM_TESTS],
-        },
-      },
-      {
-        extends: true,
-        test: {
-          name: 'happy-dom',
-          environment: 'happy-dom',
-          include: HAPPY_DOM_TESTS,
-          // Nuxt UI's plugin asks for this at the root; a project needs it
-          // itself, or Node loads Nuxt UI without its `#build/*` aliases.
-          server: { deps: { inline: ['@nuxt/ui'] } },
+          exclude: BROWSER_TESTS,
         },
       },
     ],

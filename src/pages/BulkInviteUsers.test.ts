@@ -1,5 +1,4 @@
 import { flushPromises, mount } from '@vue/test-utils';
-import { useGridLayout } from 'components/DataGrid/testLayout';
 import ExcelJS from 'exceljs';
 import { buildInviteWorkbook } from 'utils/inviteWorkbook';
 import { TEST_VOCABULARY } from 'utils/testVocabulary';
@@ -11,14 +10,13 @@ import {
   it,
   vi,
 } from 'vite-plus/test';
+import { userEvent } from 'vite-plus/test/browser/context';
 import BulkInviteUsers from './BulkInviteUsers';
 import type { VueWrapper } from '@vue/test-utils';
 
 type Bridge = {
   call: (name: string, args: Record<string, unknown>) => Promise<unknown>;
 };
-
-useGridLayout();
 
 let wrapper: VueWrapper | null = null;
 
@@ -28,10 +26,15 @@ const json = (body: unknown, status = 200) =>
     headers: { 'content-type': 'application/json' },
   });
 
-/** The API: the vocabulary, and jane.doe@acme.com has an account. */
+/** The API: the vocabulary, the switcher's profiles, and jane.doe@acme.com has an account. */
 const server = vi.fn(async (url: string, init?: RequestInit) => {
   if (url === '/api/me/invite-options') {
     return json(TEST_VOCABULARY);
+  }
+  if (url === '/api/dev/profiles') {
+    return json([
+      { id: 'admin@acme.com', label: 'Avery Admin (Account Admin)' },
+    ]);
   }
   const { emails } = JSON.parse(String(init?.body)) as {
     emails: Array<string>;
@@ -57,8 +60,20 @@ afterEach(() => {
   server.mockClear();
 });
 
+/** Mounts the page in a sized area, as the app's layout gives it. */
+function mountSized(): VueWrapper {
+  // A one-row grid track sizes the div `mount` adds, so `h-full` resolves.
+  const viewport = document.createElement('div');
+  viewport.style.display = 'grid';
+  viewport.style.gridTemplateRows = '100%';
+  viewport.style.height = '800px';
+  document.body.append(viewport);
+  wrapper = mount(BulkInviteUsers, { attachTo: viewport });
+  return wrapper;
+}
+
 async function mountPage() {
-  wrapper = mount(BulkInviteUsers, { attachTo: document.body });
+  mountSized();
   // The vocabulary loads, then the grid mounts; agent tools and the grid's
   // root listeners attach after that.
   const agent = await vi.waitFor(() => {
@@ -79,14 +94,23 @@ const button = (w: VueWrapper, label: string) =>
 const emails = (w: VueWrapper) =>
   w.findAll('[data-col-id="email"]').map((cell) => cell.text());
 
-/** A paste on the grid root; happy-dom's ClipboardEvent carries no data. */
+/** Ctrl/Cmd+V of `text` with the grid focused. */
 async function paste(w: VueWrapper, text: string) {
-  const event = new Event('paste', { bubbles: true, cancelable: true });
-  Object.defineProperty(event, 'clipboardData', {
-    value: { getData: (type: string) => (type === 'text/plain' ? text : '') },
-  });
-  w.get('[data-slot="root"][tabindex]').element.dispatchEvent(event);
+  // An earlier test file's frame may still hold the focus, and only the
+  // focused document may write the clipboard.
+  window.focus();
+  (w.get('[data-slot="root"][tabindex]').element as HTMLElement).focus();
+  await navigator.clipboard.writeText(text);
+  await userEvent.paste();
   await flushPromises();
+}
+
+/** Picks `data` as people.xlsx in the hidden file input. */
+async function importXlsx(w: VueWrapper, data: BlobPart) {
+  await userEvent.upload(
+    w.get('[data-testid="invite-import"]').element,
+    new File([data], 'people.xlsx'),
+  );
 }
 
 describe('BulkInviteUsers', () => {
@@ -158,16 +182,14 @@ describe('BulkInviteUsers', () => {
         groups: null,
       },
     ]);
-    const input = w.get('[data-testid="invite-import"]')
-      .element as HTMLInputElement;
-    Object.defineProperty(input, 'files', {
-      value: [new File([data], 'people.xlsx')],
-    });
-    input.dispatchEvent(new Event('change'));
+    await importXlsx(w, data);
     // ExcelJS reads the file over several macrotasks.
     await vi.waitFor(() => expect(emails(w)).toEqual(['cy@acme.com']));
-    expect(w.text()).toContain(
-      'Added 1 row from people.xlsx; 0 errors to fix.',
+    // The notice follows the server's answer for the new email.
+    await vi.waitFor(() =>
+      expect(w.text()).toContain(
+        'Added 1 row from people.xlsx; 0 errors to fix.',
+      ),
     );
   });
 
@@ -178,12 +200,7 @@ describe('BulkInviteUsers', () => {
     sheet.addRow(['Email', 'Given name', 'Surname', 'Access']);
     sheet.addRow(['cy@acme.com', 'Cy', 'Ng', 'Viewer']);
     const data = await workbook.xlsx.writeBuffer();
-    const input = w.get('[data-testid="invite-import"]')
-      .element as HTMLInputElement;
-    Object.defineProperty(input, 'files', {
-      value: [new File([data], 'people.xlsx')],
-    });
-    input.dispatchEvent(new Event('change'));
+    await importXlsx(w, data);
 
     await vi.waitFor(() => expect(button(w, 'Apply mapping')).toBeDefined());
     expect(emails(w)).toEqual([]);
@@ -265,12 +282,7 @@ describe('BulkInviteUsers undo', () => {
         groups: null,
       },
     ]);
-    const input = w.get('[data-testid="invite-import"]')
-      .element as HTMLInputElement;
-    Object.defineProperty(input, 'files', {
-      value: [new File([data], 'people.xlsx')],
-    });
-    input.dispatchEvent(new Event('change'));
+    await importXlsx(w, data);
     await vi.waitFor(() =>
       expect(emails(w)).toEqual(['bo@acme.com', 'cy@acme.com']),
     );
@@ -370,12 +382,14 @@ describe('BulkInviteUsers and the server', () => {
 
     await paste(w, 'jane.doe@acme.com\tJane\tDoe\tViewer');
     expect(w.find('[data-col-id="status"]').text()).toBe('Not ready');
-    expect(w.html()).toContain('jane.doe@acme.com already has an account');
+    await vi.waitFor(() =>
+      expect(w.html()).toContain('jane.doe@acme.com already has an account'),
+    );
   });
 
   it('shows a load error in place of the grid when the vocabulary does not load', async () => {
     server.mockResolvedValueOnce(json({ message: 'Internal error' }, 500));
-    wrapper = mount(BulkInviteUsers, { attachTo: document.body });
+    mountSized();
     await vi.waitFor(() =>
       expect(wrapper?.text()).toContain("Couldn't load the invite options"),
     );

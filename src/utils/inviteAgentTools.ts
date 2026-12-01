@@ -21,7 +21,9 @@ import type { InviteDraft } from 'utils/inviteDraft';
  *
  * Tools read and write draft rows (`InviteDraftRowSchema`); the roles and
  * groups the inviter may assign are hints, not limits
- * (docs/adr/0001-draft-rows-vs-ready-rows.md).
+ * (docs/adr/0001-draft-rows-vs-ready-rows.md). They depend on the signed-in
+ * profile and are read when `get_invite_form` runs: WebMCP fixes a tool's
+ * schemas when it registers, so no description names a role or a group.
  * There is no tool that sends invites, confirms a row or applies a column
  * mapping — those stay human clicks.
  */
@@ -37,23 +39,24 @@ export interface AgentTool {
 const SAMPLE_ROWS = 5;
 
 // ── Input: a draft row minus the grid-owned id ──
-function agentRowSchema({ assignable }: InviteVocabulary) {
-  return InviteDraftRowSchema.omit({ id: true })
-    .extend({
-      role: z
-        .string()
-        .nullable()
-        .describe(`Role name, one of: ${assignable.roles.join(', ')}`),
-      groups: z
-        .string()
-        .nullable()
-        .describe(
-          `Group names separated by "; ", each one of: ${assignable.groups.join(', ')}`,
-        ),
-    })
-    .partial()
-    .strict();
-}
+const AgentDraftRowSchema = InviteDraftRowSchema.omit({ id: true })
+  .extend({
+    role: z
+      .string()
+      .nullable()
+      .describe('Role name; call get_invite_form for the roles you may assign'),
+    groups: z
+      .string()
+      .nullable()
+      .describe(
+        'Group names separated by "; "; call get_invite_form for the groups you may assign',
+      ),
+  })
+  .partial()
+  .strict();
+const AgentRowPatchSchema = AgentDraftRowSchema.extend({
+  id: z.string(),
+}).strict();
 const NoInputSchema = z.object({}).strict();
 
 // ── Output: draft rows as they sit in the grid, with their status ──
@@ -114,12 +117,8 @@ function requireArray(
 
 export function createInviteTools(
   draft: InviteDraft,
-  vocabulary: InviteVocabulary,
+  vocabulary: () => InviteVocabulary,
 ): Array<AgentTool> {
-  const AgentDraftRowSchema = agentRowSchema(vocabulary);
-  const AgentRowPatchSchema = AgentDraftRowSchema.extend({
-    id: z.string(),
-  }).strict();
   // The draft has just checked every row; report errors by row id, scoped
   // to the rows a call touched when given.
   const result = (ids?: Array<string>): CheckResult => {
@@ -144,8 +143,8 @@ export function createInviteTools(
       annotations: { readOnlyHint: true },
       execute: async () => ({
         rowSchema: jsonSchema(AgentDraftRowSchema),
-        roles: vocabulary.assignable.roles,
-        groups: vocabulary.assignable.groups,
+        roles: vocabulary().assignable.roles,
+        groups: vocabulary().assignable.groups,
         rules: [
           'Email must be a valid address, unique within the grid (case-insensitive), and not belong to an existing user',
           `First and last name: ${INVITE_NAME_LENGTH.min}-${INVITE_NAME_LENGTH.max} characters`,

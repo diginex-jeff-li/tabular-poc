@@ -1,8 +1,9 @@
+import { toValue } from 'vue';
 import type { DataGridState } from './useDataGrid';
 import type { GridSelection } from './useGridSelection';
 import type { GridColumn } from 'utils/gridApi';
 import type { CellPos, Dir, GridOrder } from 'utils/gridRange';
-import type { Ref } from 'vue';
+import type { MaybeRefOrGetter, Ref } from 'vue';
 
 /**
  * How an edit ends: commit `value` (null cancels), then move `dir`.
@@ -107,13 +108,12 @@ export function useGridInteraction({
 }: {
   selection: GridSelection;
   grid: DataGridState;
-  columns: ReadonlyArray<GridColumn>;
+  /** Read on each edit, so the page may change the column list. */
+  columns: MaybeRefOrGetter<ReadonlyArray<GridColumn>>;
   order: Readonly<Ref<GridOrder>>;
 }): GridInteraction {
-  const editable = new Set(columns.filter((c) => c.editor).map((c) => c.id));
-
   function startEdit(pos: CellPos, seed: string | null) {
-    if (editable.has(pos.colId)) {
+    if (toValue(columns).some((c) => c.id === pos.colId && c.editor)) {
       selection.startEdit(pos, seed);
     }
   }

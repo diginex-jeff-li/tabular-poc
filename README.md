@@ -36,8 +36,8 @@ pnpm exec playwright install chromium  # once: headless Chromium for browser tes
 pnpm dev              # dev server: app + API (port 3500)
 pnpm build            # vp build → .output/ (Nitro: app + API in one server)
 node .output/server/index.mjs  # serve the build (PORT, SC_GRID_DATA_DIR)
-pnpm test             # vp test run (every project: browser, unit, happy-dom)
-pnpm exec vp test run --project browser  # one project (browser | unit | happy-dom)
+pnpm test             # vp test run (both projects: browser, unit)
+pnpm exec vp test run --project browser  # one project (browser | unit)
 pnpm lint             # vp lint (Oxlint)
 pnpm fmt              # vp fmt (Oxfmt) on TypeScript files
 pnpm typecheck        # tsc --noEmit
@@ -59,7 +59,7 @@ Vue 3.5 + Vite+ (Vite 8) + TSX (NOT SFCs) + Nuxt UI v4 + Tailwind v4.
   `composables`, `utils`, and `contracts` → `src/contracts`. Everything else
   under `src/` is imported by relative path.
 - `vite.config.ts` is the only config: app, `nitro` (the server), `test`
-  (projects: `browser` in headless Chromium, `unit` on Node, `happy-dom`),
+  (projects: `browser` in headless Chromium, `unit` on Node),
   `lint`, `fmt` and `staged`. See AGENTS.md for which tests run where.
 
 ### Contracts (`src/contracts/`)

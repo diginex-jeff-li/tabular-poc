@@ -144,6 +144,47 @@ describe('checkReadyRows', () => {
     ]);
   });
 
+  describe('SC15-766: a role that administers groups cannot be in a group', () => {
+    // As seeded: Account Admin has ADMINISTER_GROUPS.
+    const seeded: InviteVocabulary = {
+      ...TEST_VOCABULARY,
+      groupMemberRoles: ['Assessment Manager', 'Responder', 'Viewer'],
+    };
+    const check = checkReadyRows(
+      [
+        row(ID(1), { role: 'Account Admin', groups: 'Apparel' }),
+        row(ID(2), {
+          email: 'b@acme.com',
+          role: 'Account Admin',
+          groups: '',
+        }),
+        row(ID(3), { email: 'c@acme.com', groups: 'Apparel' }),
+      ],
+      seeded,
+      existing,
+      noneProposed,
+    );
+
+    it("an Account Admin with groups is not ready: Account Admin can't be in a group", () => {
+      expect(check.statusOf(ID(1))).toBe('Not ready');
+      expect(check.errors).toEqual([
+        {
+          rowId: ID(1),
+          field: 'groups',
+          message: "Account Admin can't be in a group",
+        },
+      ]);
+    });
+
+    it('an Account Admin without groups is ready', () => {
+      expect(check.statusOf(ID(2))).toBe('Ready');
+    });
+
+    it('a Viewer with groups is ready', () => {
+      expect(check.statusOf(ID(3))).toBe('Ready');
+    });
+  });
+
   it('reports a needs-review line once, on its cell, instead of field errors', () => {
     const check = checkReadyRows(
       [TOM_LINE],

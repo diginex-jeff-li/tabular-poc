@@ -19,8 +19,8 @@ pnpm exec playwright install chromium  # once: headless Chromium for browser tes
 pnpm dev              # dev server: app + API (port 3500)
 pnpm build            # vp build → .output/ (Nitro: app + API in one server)
 node .output/server/index.mjs  # serve the build (PORT, SC_GRID_DATA_DIR)
-pnpm test             # vp test run (every project: browser, unit, happy-dom)
-pnpm exec vp test run --project browser  # one project (browser | unit | happy-dom)
+pnpm test             # vp test run (both projects: browser, unit)
+pnpm exec vp test run --project browser  # one project (browser | unit)
 pnpm lint             # vp lint (Oxlint)
 pnpm fmt              # vp fmt (Oxfmt) on TypeScript files
 pnpm typecheck        # tsc --noEmit
@@ -43,27 +43,29 @@ Vue 3.5 + Vite+ (Vite 8) + TSX (NOT SFCs) + Nuxt UI v4 + Tailwind v4.
   `composables`, `utils`, and `contracts` → `src/contracts`. Everything else
   under `src/` is imported by relative path.
 - `vite.config.ts` is the only config: app, `nitro` (the server), `test`
-  (three Vitest projects, see Tests), `lint`, `fmt` and `staged`.
+  (two Vitest projects, see Tests), `lint`, `fmt` and `staged`.
 
 ### Tests
 
-`test.projects` in `vite.config.ts` splits the tests three ways; `pnpm test`
-runs them all.
+`test.projects` in `vite.config.ts` splits the tests two ways; `pnpm test`
+runs them both.
 
 - **`browser`** — Vitest Browser Mode in headless Chromium (Playwright
   provider, `@vitest/browser-playwright` pinned to Vite+'s bundled Vitest).
-  The files in `BROWSER_TESTS`: the `DataGrid` and `GridCell` tests,
-  `useDataGrid`, `ColumnMappingPanel`, `Application` and `test-infra`. The app's
-  Tailwind CSS is loaded, so tests get real layout, clipboard and focus: mount
-  the grid in a sized element, paste with `navigator.clipboard.writeText` and
-  `userEvent.paste()` (`vite-plus/test/browser/context`). Needs Chromium:
+  The files in `BROWSER_TESTS`, every test that needs a DOM: the
+  `BulkInviteUsers` page, the `DataGrid` and `GridCell` tests, `useDataGrid`,
+  `useGridInteraction`, `ColumnMappingPanel`, `Application`, `inviteColumns`
+  (Nuxt UI needs its Vite plugin), `inviteDraft` and `inviteAgentTools` (their
+  grids listen on `window`), and `test-infra`. The app's Tailwind CSS is
+  loaded, so tests get real layout, clipboard and focus: mount the grid or
+  page in a sized element, paste with `navigator.clipboard.writeText` and
+  `userEvent.paste()` (`vite-plus/test/browser/context`), call
+  `window.focus()` first (only the focused frame may write the clipboard).
+  Files run one at a time because they share that clipboard. Stub the API
+  with `vi.stubGlobal('fetch', …)`. Needs Chromium:
   `pnpm exec playwright install chromium` (into `~/.cache/ms-playwright`).
 - **`unit`** — every other `src/**/*.test.ts` and `server/**/*.test.ts`, in
   Node. No DOM: a test that needs one belongs in `browser`.
-- **`happy-dom`** — the files in `HAPPY_DOM_TESTS`, which need a DOM and have
-  not moved to `browser` yet: `src/pages/BulkInviteUsers.test.ts` and the
-  `useGridInteraction`, `inviteDraft` and `inviteAgentTools` tests (their grids
-  listen on `window`).
 
 ### Contracts (`src/contracts/`)
 

@@ -8,7 +8,7 @@ import {
   overwritePaste,
   writeCells,
 } from 'utils/gridWrite';
-import { computed, readonly, ref, shallowRef, watch } from 'vue';
+import { computed, readonly, ref, shallowRef, toValue, watch } from 'vue';
 import type {
   GridApi,
   GridColumn,
@@ -19,7 +19,7 @@ import type {
 import type { SavePayload } from 'utils/gridDiff';
 import type { CellPos, GridOrder, Range } from 'utils/gridRange';
 import type { RowChange } from 'utils/gridWrite';
-import type { ComputedRef, Ref, ShallowRef } from 'vue';
+import type { ComputedRef, MaybeRefOrGetter, Ref, ShallowRef } from 'vue';
 
 /** Ticked rows by row id (TanStack's `RowSelectionState` shape). */
 type RowSelection = Record<string, boolean>;
@@ -110,7 +110,8 @@ export interface DataGridState {
 
 export function useDataGrid(opts: {
   data: ReadonlyArray<Record<string, unknown>>;
-  columns: ReadonlyArray<GridColumn>;
+  /** Read on each write, so the page may change the column list. */
+  columns: MaybeRefOrGetter<ReadonlyArray<GridColumn>>;
   onSave: (payload: SavePayload) => Promise<GridSaveResponse>;
   normalizeRow?: (row: Record<string, unknown>) => Record<string, unknown>;
   onUserEdit?: (rowIds: Array<string>) => void;
@@ -331,15 +332,17 @@ export function useDataGrid(opts: {
   }
 
   function clearCells(cells: ReadonlyArray<ReadonlyArray<CellPos>>) {
-    commit(clearCellsIn(rows.value, cells, opts.columns));
+    commit(clearCellsIn(rows.value, cells, toValue(opts.columns)));
   }
 
   function paste(text: string, order: GridOrder, origin?: CellPos) {
     if (origin) {
-      commit(overwritePaste(rows.value, order, origin, text, opts.columns));
+      commit(
+        overwritePaste(rows.value, order, origin, text, toValue(opts.columns)),
+      );
       return;
     }
-    const positional = () => parsePositionalPaste(text, opts.columns);
+    const positional = () => parsePositionalPaste(text, toValue(opts.columns));
     commit(
       appendRows(
         rows.value,
@@ -352,7 +355,9 @@ export function useDataGrid(opts: {
     order: GridOrder,
     { source, toRowId }: { source: Range; toRowId: string },
   ) {
-    commit(fillRange(rows.value, order, source, toRowId, opts.columns));
+    commit(
+      fillRange(rows.value, order, source, toRowId, toValue(opts.columns)),
+    );
   }
 
   async function save() {

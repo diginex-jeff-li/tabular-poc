@@ -1,7 +1,7 @@
 import { useDataGrid } from 'composables/useDataGrid';
 import { normalizeInviteRow } from 'utils/draftRow';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
-import { effectScope } from 'vue';
+import { effectScope, nextTick, shallowRef } from 'vue';
 import { createInviteDraft, describeOutcome } from './inviteDraft';
 import { TEST_VOCABULARY } from './testVocabulary';
 import type {
@@ -10,7 +10,7 @@ import type {
   LookupTaken,
   StoredDraft,
 } from './inviteDraft';
-import type { TakenEmail } from 'contracts';
+import type { InviteVocabulary, TakenEmail } from 'contracts';
 import type { EffectScope } from 'vue';
 
 // The draft runs on the page's grid adapter, headless: each grid in its own
@@ -37,19 +37,22 @@ const fakeLookup = () =>
 function setup(store?: InviteDraftStore, lookupTaken = fakeLookup()) {
   const scope = effectScope();
   scopes.push(scope);
-  const grid = scope.run(() =>
-    useDataGrid({
+  // The signed-in profile's vocabulary; a test switches profile by setting it.
+  const vocabulary = shallowRef(TEST_VOCABULARY);
+  const { grid, draft } = scope.run(() => {
+    const grid = useDataGrid({
       data: [],
       columns: [],
       onSave: vi.fn(),
-      normalizeRow: (row) => normalizeInviteRow(row, TEST_VOCABULARY),
+      normalizeRow: (row) => normalizeInviteRow(row, vocabulary.value),
       onUserEdit: (ids) => draft.edited(ids),
-    }),
-  );
-  const draft = createInviteDraft(() => grid.api, {
-    vocabulary: TEST_VOCABULARY,
-    lookupTaken,
-    store,
+    });
+    const draft = createInviteDraft(() => grid.api, {
+      vocabulary: () => vocabulary.value,
+      lookupTaken,
+      store,
+    });
+    return { grid, draft };
   });
   /** A person ticks the rows and deletes them in the grid. */
   const personDeletes = (ids: Array<string>) => {
@@ -58,7 +61,7 @@ function setup(store?: InviteDraftStore, lookupTaken = fakeLookup()) {
     }
     grid.deleteSelected();
   };
-  return { grid, draft, personDeletes, lookupTaken };
+  return { grid, draft, personDeletes, lookupTaken, vocabulary };
 }
 
 /** The test adapter for the draft's store: a plain object. */
@@ -328,15 +331,10 @@ describe('invite draft', () => {
       'Work Email\tNom\tApellido\tAccess',
       'ann@acme.com\tAnn\tLee\tViewer',
     ].join('\n');
-    const positional = () => [{ email: 'positional' }];
 
     it('holds a paste it cannot match and inserts nothing', () => {
       const { draft } = setup();
-      const { rows, outcome } = draft.paste(
-        PASTE,
-        { autoMatch: true },
-        positional,
-      );
+      const { rows, outcome } = draft.paste(PASTE, { autoMatch: true });
       expect(rows).toEqual([]);
       expect(describeOutcome(outcome, 'paste')).toBe(
         'The paste needs a column mapping before it enters the draft.',
@@ -352,7 +350,7 @@ describe('invite draft', () => {
 
     it('the agent proposes, a person applies, and the rows enter the draft', async () => {
       const { draft } = setup();
-      draft.paste(PASTE, { autoMatch: true }, positional);
+      draft.paste(PASTE, { autoMatch: true });
 
       expect(
         draft.proposeMapping(['email', 'firstName', 'lastName', 'role']),
@@ -378,7 +376,7 @@ describe('invite draft', () => {
     it('refuses to apply an incomplete mapping and rejects a mapping that does not fit', () => {
       const { draft } = setup();
       expect(() => draft.proposeMapping([])).toThrow(/no table waiting/i);
-      draft.paste(PASTE, { autoMatch: true }, positional);
+      draft.paste(PASTE, { autoMatch: true });
       expect(() => draft.applyMapping()).toThrow(/No column for First Name/);
       expect(() => draft.proposeMapping(['email'])).toThrow(/4 columns/);
       expect(() => draft.proposeMapping(['email', 'mail', null, null])).toThrow(
@@ -386,11 +384,22 @@ describe('invite draft', () => {
       );
     });
 
-    it('a template-shaped body still pastes by position', () => {
+    it('a template-shaped body pastes by the template’s columns, whatever the grid shows', () => {
+      // This grid shows no columns at all.
       const { draft } = setup();
       expect(
-        draft.paste('ann@acme.com\tAnn', { autoMatch: true }, positional).rows,
-      ).toEqual(positional());
+        draft.paste('ann@acme.com\tAnn\tLee\tViewer\tApparel', {
+          autoMatch: true,
+        }).rows,
+      ).toEqual([
+        {
+          email: 'ann@acme.com',
+          firstName: 'Ann',
+          lastName: 'Lee',
+          role: 'Viewer',
+          groups: 'Apparel',
+        },
+      ]);
     });
 
     it('a header paste goes back to the grid, naming the ignored columns', () => {
@@ -398,7 +407,6 @@ describe('invite draft', () => {
       const { rows, outcome } = draft.paste(
         'Email\tFirst name\tLast name\tRole\tNotes\nann@acme.com\tAnn\tLee\tViewer\tvip',
         { autoMatch: true },
-        positional,
       );
       expect(rows).toEqual([
         {
@@ -412,6 +420,69 @@ describe('invite draft', () => {
       expect(describeOutcome(outcome, 'paste')).toBe(
         'Added 1 row from the paste. Ignored columns: Notes.',
       );
+    });
+  });
+
+  describe('switching profile', () => {
+    // As vn.lead@acme.com: three roles and two groups.
+    const SCOPED: InviteVocabulary = {
+      ...TEST_VOCABULARY,
+      assignable: {
+        roles: ['Assessment Manager', 'Responder', 'Viewer'],
+        groups: ['Apparel', 'Vietnam Suppliers'],
+      },
+    };
+    // As ops@acme.com: no group choice at all.
+    const UNGROUPED: InviteVocabulary = {
+      ...TEST_VOCABULARY,
+      assignable: { roles: ['Responder', 'Viewer'], groups: [] },
+      groupsColumn: false,
+    };
+    const values = (draft: InviteDraft) =>
+      draft.rows().map(({ status: _status, ...row }) => row);
+
+    it('turns rows outside the new scope not ready with their values unchanged, and ready again on the way back', async () => {
+      const { draft, vocabulary, lookupTaken } = setup();
+      await draft.add([
+        { ...ann, groups: 'Electronics' },
+        { ...ann, email: 'cy@acme.com', groups: 'Apparel' },
+        { ...ann, email: 'di@acme.com', role: 'Account Admin' },
+      ]);
+      const before = values(draft);
+      expect(statuses(draft)).toEqual(['Ready', 'Ready', 'Ready']);
+      const asked = lookupTaken.mock.calls.length;
+
+      vocabulary.value = SCOPED;
+      await nextTick();
+      expect(statuses(draft)).toEqual(['Not ready', 'Ready', 'Not ready']);
+      expect(
+        draft.errors().map(({ field, message }) => [field, message]),
+      ).toEqual([
+        ['groups', "You can't assign Electronics"],
+        ['role', "You can't assign Account Admin"],
+      ]);
+      expect(values(draft)).toEqual(before);
+
+      vocabulary.value = TEST_VOCABULARY;
+      await nextTick();
+      expect(statuses(draft)).toEqual(['Ready', 'Ready', 'Ready']);
+      expect(values(draft)).toEqual(before);
+      // Whether an email is taken does not depend on who asks.
+      expect(lookupTaken.mock.calls.length).toBe(asked);
+    });
+
+    it('with no group choice, a row with groups is not ready', async () => {
+      const { draft, vocabulary } = setup();
+      await draft.add([
+        { ...ann, groups: 'Apparel' },
+        { ...ann, email: 'cy@acme.com' },
+      ]);
+
+      vocabulary.value = UNGROUPED;
+      await nextTick();
+      expect(statuses(draft)).toEqual(['Not ready', 'Ready']);
+      expect(messages(draft)).toEqual(["You can't assign Apparel"]);
+      expect(draft.rows()[0].groups).toBe('Apparel');
     });
   });
 

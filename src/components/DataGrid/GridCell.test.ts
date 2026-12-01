@@ -35,6 +35,7 @@ const DATA = [
   { id: 'r1', name: 'Ana', groups: '' },
   { id: 'r2', name: 'Bo', groups: 'Electronics; Mars' },
   { id: 'r3', name: 'Admin', groups: 'Apparel' },
+  { id: 'r4', name: 'Admin', groups: '' },
 ];
 
 let wrapper: VueWrapper | null = null;
@@ -160,5 +161,14 @@ describe('GridCell multi-choice editor', () => {
 
     // The grid is not stuck editing: the next row's editor opens.
     expect(labels(await open(w, 'r1'))).toHaveLength(3);
+  });
+
+  it('shows a muted dash in an empty cell whose row has nothing to pick', async () => {
+    const { w } = await mountGrid();
+
+    const dash = cell(w, 'r4').get('span');
+    expect(dash.text()).toBe('—');
+    expect(dash.classes()).toContain('text-muted');
+    expect(cell(w, 'r1').text()).toBe('');
   });
 });

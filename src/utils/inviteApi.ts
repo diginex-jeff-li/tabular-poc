@@ -1,23 +1,41 @@
 import {
+  DevProfilesResponseSchema,
   InviteOptionsResponseSchema,
   ProfileLookupResponseSchema,
 } from 'contracts';
-import type { InviteVocabulary, TakenEmail } from 'contracts';
+import type { DevProfile, InviteVocabulary, TakenEmail } from 'contracts';
+
+/** A request the server answered with an error status. */
+export class RequestError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(`${status} ${message}`);
+  }
+}
 
 /** The response body as JSON; a failed request throws with the server's message. */
 async function json(response: Response): Promise<unknown> {
   const body: unknown = await response.json().catch((): null => null);
   if (!response.ok) {
-    const message =
+    throw new RequestError(
+      response.status,
       body && typeof body === 'object' && 'message' in body
         ? String(body.message)
-        : response.statusText;
-    throw new Error(`${response.status} ${message}`);
+        : response.statusText,
+    );
   }
   return body;
 }
 
-/** The roles and groups this profile knows and may assign. */
+/** The profiles the "Signed in as" switcher offers (prototype stand-in for login). */
+export async function fetchDevProfiles(): Promise<Array<DevProfile>> {
+  const response = await fetch('/api/dev/profiles');
+  return DevProfilesResponseSchema.parse(await json(response));
+}
+
+/** The roles and groups this profile knows and may assign; 404 for an unknown profile. */
 export async function fetchInviteOptions(
   profileId: string,
 ): Promise<InviteVocabulary> {

@@ -7,7 +7,7 @@ Recipes for each user-facing feature of sc-grid. Launch, doctor, evidence and cl
 - A run launched by `control.sh launch`, with doctor passing and the tab `verify-sc-grid-<RUN_ID>` open on its `URL`.
 - `/invite-users` starts at `0 rows`. `/` starts at `10 rows` (the seeded compliance library).
 - Accounts that already exist (seeded in the run's database, `server/migrations/0002_seed.ts`): `admin@acme.com`, `vn.lead@acme.com`, `ops@acme.com`, `jane.doe@acme.com`, `tom.lee@acme.com`. The page checks pasted emails against the server, so an existing-account error appears once the lookup answers.
-- The page signs in as `admin@acme.com`. Roles: `Account Admin`, `Assessment Manager`, `Responder`, `User Admin`, `Viewer`. Groups: `Apparel`, `Bangladesh Suppliers`, `Electronics`, `Vietnam Suppliers`.
+- The page signs in as `admin@acme.com` (the "Signed in as" select; a fresh origin starts there). Roles: `Account Admin`, `Assessment Manager`, `Responder`, `User Admin`, `Viewer`. Groups: `Apparel`, `Bangladesh Suppliers`, `Electronics`, `Vietnam Suppliers`. Other profiles offer less; see the profile scope recipe.
 
 ## Driving conventions
 
@@ -27,8 +27,9 @@ Each file opens with an H1 and one paragraph on the user-visible behavior, then 
 ## Features
 
 - [Invite: paste, fix and send](./invite-paste-send.md) covers pasting rows, the row checks, fixing and deleting rows, the simulated send and the draft surviving a reload.
-- [Invite: groups dropdown](./invite-groups.md) covers picking a row's groups with the mouse and the keyboard, a group the list doesn't offer, and the Groups filter.
+- [Invite: groups dropdown](./invite-groups.md) covers picking a row's groups with the mouse and the keyboard, a group the list doesn't offer, the Groups filter, and an Account Admin row that can't be in a group (SC15-766).
 - [Invite: Excel template, export and import](./invite-excel.md) covers downloading the template, exporting the draft and importing a `.xlsx`.
 - [Invite: column mapping](./invite-column-mapping.md) covers a pasted table held for mapping, applying and discarding the mapping.
 - [Invite: agent tools](./invite-agent-tools.md) covers the WebMCP banner and the `window.scInvite` tool bridge.
+- [Invite: signed in as (profile scope)](./invite-profile-scope.md) covers switching profile: the re-check that changes no row, the Role and Groups choices and `get_invite_form` per profile, the pick surviving a reload, and the Groups column gone as `ops@acme.com`.
 - [Compliance library: edit and save](./compliance-edit-save.md) covers editing a seeded row, saving, and the in-memory store.

@@ -16,7 +16,8 @@
  * it. No `100vh` arithmetic: the grid fills whatever height its parent gives.
  *
  * Rendering rules (see .scratch/tanstack-grid/issues/01-spike-utable-vs-headless.md):
- * - Columns are mapped to `UTable` columns once, in setup.
+ * - Columns are mapped to `UTable` columns in a `computed`: once, and again
+ *   only when the page passes a new column list.
  * - Cells and headers render through components (`GridCell`, `SelectCell`,
  *   `HeaderCell`) that read per-cell state through their own `computed`; the
  *   column `cell`/`header` functions read no reactive state.
@@ -315,14 +316,16 @@ export default defineComponent({
   setup(props) {
     const grid = useDataGrid({
       data: props.data,
-      columns: props.columns,
+      columns: () => props.columns,
       onSave: props.onSave,
       normalizeRow: props.normalizeRow,
       onUserEdit: props.onUserEdit,
       pasteParser: props.pasteParser,
     });
-    const columnsById = new Map(props.columns.map((c) => [c.id, c]));
-    const layout = useColumnLayout(props.columns);
+    const columnsById = computed(
+      () => new Map(props.columns.map((c) => [c.id, c])),
+    );
+    const layout = useColumnLayout(() => props.columns);
     const table = shallowRef<TableHandle | null>(null);
     const gridEl = computed(() => table.value?.$el);
     // What the grid shows, in screen order: UTable's sorted and filtered
@@ -335,11 +338,25 @@ export default defineComponent({
     const selection = useGridSelection(order);
     const sorting = ref<Sorting>([]);
     const columnFilters = ref<ColumnFilters>([]);
+    // A column that leaves takes its sort and filter along: nothing would
+    // show them, and they would be back in force when the column returns.
+    watch(
+      () => props.columns,
+      (next) => {
+        const ids = new Set(next.map((c) => c.id));
+        const keep = <T extends { id: string }>(list: Array<T>): Array<T> => {
+          const kept = list.filter((entry) => ids.has(entry.id));
+          return kept.length === list.length ? list : kept;
+        };
+        sorting.value = keep(sorting.value);
+        columnFilters.value = keep(columnFilters.value);
+      },
+    );
     const { focused } = useFocus(gridEl);
     const interaction = useGridInteraction({
       selection,
       grid,
-      columns: props.columns,
+      columns: () => props.columns,
       order,
     });
     useEventListener(window, 'pointerup', interaction.release);
@@ -364,7 +381,7 @@ export default defineComponent({
         Math.max(el.scrollTop, top + ROW_HEIGHT - view),
         top,
       );
-      if (columnsById.get(pos.colId)?.pinned) {
+      if (columnsById.value.get(pos.colId)?.pinned) {
         return;
       }
       const width = el.clientWidth - rightInset;
@@ -413,7 +430,7 @@ export default defineComponent({
       const colId = order.value.colIds.find((id) => {
         const th = ths[layout.thIndex(id)];
         return (
-          Boolean(columnsById.get(id)?.pinned) === pinned &&
+          Boolean(columnsById.value.get(id)?.pinned) === pinned &&
           th.offsetLeft <= at &&
           at < th.offsetLeft + th.offsetWidth
         );
@@ -481,10 +498,11 @@ export default defineComponent({
       endEdit: (pos, end) => apply(interaction.endEdit(pos, end)),
       colIndex: (colId) => layout.thIndex(colId) + 1,
     };
-    const tableColumns = [
+    const select = selectColumn(grid, selection);
+    const tableColumns = computed(() => [
       ...props.columns.map((column) => dataColumn(column, ctx, layout.drag)),
-      selectColumn(grid, selection),
-    ];
+      select,
+    ]);
     props.onReady?.(grid.api);
 
     // A person may hide the error drawer; a Save that returns errors shows it
@@ -597,7 +615,7 @@ export default defineComponent({
             class="h-full"
             {...FOCUSABLE}
             data={grid.rows.value}
-            columns={tableColumns}
+            columns={tableColumns.value}
             getRowId={getRowId}
             sticky
             watchOptions={WATCH_OPTIONS}
@@ -611,7 +629,7 @@ export default defineComponent({
             onUpdate:columnFilters={(value: ColumnFilters) => {
               columnFilters.value = value;
             }}
-            columnPinning={layout.pinning}
+            columnPinning={layout.pinning.value}
             columnOrder={layout.columnOrder.value}
             columnVisibility={layout.columnVisibility.value}
             columnSizing={layout.columnSizing.value}

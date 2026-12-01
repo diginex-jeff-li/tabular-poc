@@ -6,8 +6,9 @@ import {
   tableMapping,
 } from 'utils/columnMapping';
 import { draftFields, needsReview } from 'utils/draftRow';
+import { parseTsv } from 'utils/gridClipboard';
 import { checkReadyRows, emailKey } from 'utils/readyRows';
-import { shallowRef } from 'vue';
+import { shallowRef, watch } from 'vue';
 import type { InviteField, InviteVocabulary, TakenEmail } from 'contracts';
 import type {
   ColumnMapping,
@@ -23,7 +24,7 @@ import type { ShallowRef } from 'vue';
  * which rows, behind one interface. The page and the agent tools are thin
  * adapters over it; rows themselves live behind the `GridApi` seam
  * (`useDataGrid`'s `api`, whose `normalizeRow` runs `normalizeInviteRow` with
- * the draft's vocabulary, so the grid normalizes every row the draft writes).
+ * the page's vocabulary, so the grid normalizes every row the draft writes).
  *
  * Who writes:
  * - `add`, `update` and `remove` are the agent's writes (the grid's agent
@@ -51,6 +52,11 @@ import type { ShallowRef } from 'vue';
  *   the row is not ready. A person's write is checked at once and again when
  *   the answer arrives; the agent's writes and a person's table wait for the
  *   answer first, and `settle` waits for every lookup still running
+ * - the vocabulary is read on every check; when it changes (the person
+ *   signs in as another profile) every row is checked again and none is
+ *   changed: a value outside the new scope makes its row not ready
+ * - a paste without headers is split by the template's columns, whatever
+ *   columns the grid shows
  * - Send passes only when every row is ready
  */
 
@@ -130,6 +136,19 @@ const LOOKUP_LIMIT = 2000;
 const emailsOf = (rows: ReadonlyArray<Row>) =>
   rows.map((row) => emailKey(row.email));
 
+/** A paste without headers: cells by position onto the template's fields. */
+function templateRows(text: string): Array<Row> {
+  return parseTsv(text)
+    .filter((cells) => cells.some((cell) => cell.trim()))
+    .map((cells) =>
+      Object.fromEntries(
+        cells
+          .slice(0, INVITE_FIELDS.length)
+          .map((value, i) => [INVITE_FIELDS[i], value]),
+      ),
+    );
+}
+
 export function createInviteDraft(
   grid: () => GridApi | null,
   {
@@ -137,7 +156,8 @@ export function createInviteDraft(
     lookupTaken,
     store,
   }: {
-    vocabulary: InviteVocabulary;
+    /** Read on every check, so the draft follows the signed-in profile. */
+    vocabulary: () => InviteVocabulary;
     lookupTaken: LookupTaken;
     store?: InviteDraftStore;
   },
@@ -146,7 +166,7 @@ export function createInviteDraft(
   const agentProposed = new Set<string>();
   const emailLookups = new Map<string, EmailLookup>();
   const lookups = new Map<string, Promise<void>>();
-  let checked = checkReadyRows([], vocabulary, emailLookups, agentProposed);
+  let checked = checkReadyRows([], vocabulary(), emailLookups, agentProposed);
   const held: ShallowRef<HeldTable | null> = shallowRef(null);
 
   const api = (): GridApi => {
@@ -169,7 +189,7 @@ export function createInviteDraft(
     }
     checked = checkReadyRows(
       g.getRows(),
-      vocabulary,
+      vocabulary(),
       emailLookups,
       agentProposed,
     );
@@ -197,6 +217,11 @@ export function createInviteDraft(
     }
     paint();
   }
+
+  // Another profile: the same rows, checked against what it may assign.
+  watch(vocabulary, () => {
+    paint();
+  });
 
   /**
    * Asks the server about the emails it has not answered (or whose lookup
@@ -303,12 +328,14 @@ export function createInviteDraft(
     const wasReview = new Set(
       patches.flatMap((p) => {
         const row = rowById(p.id);
-        return row !== undefined && needsReview(row, vocabulary) ? [p.id] : [];
+        return row !== undefined && needsReview(row, vocabulary())
+          ? [p.id]
+          : [];
       }),
     );
     const result = api().updateRows(patches);
     for (const id of result.updated) {
-      if (wasReview.has(id) && !needsReview(rowById(id) ?? {}, vocabulary)) {
+      if (wasReview.has(id) && !needsReview(rowById(id) ?? {}, vocabulary())) {
         agentProposed.add(id);
       }
     }
@@ -327,7 +354,7 @@ export function createInviteDraft(
       const row = rowById(id);
       return (
         row !== undefined &&
-        (needsReview(row, vocabulary) || agentProposed.has(id))
+        (needsReview(row, vocabulary()) || agentProposed.has(id))
       );
     });
     if (refused.length > 0) {
@@ -404,12 +431,11 @@ export function createInviteDraft(
   /**
    * A person pasted text into the grid. Returns the rows for the grid to
    * insert (empty when the paste is held as an unmapped table) and the
-   * outcome. `positional` is the grid's default parse.
+   * outcome.
    */
   function paste(
     text: string,
     { autoMatch }: { autoMatch: boolean },
-    positional: () => Array<Row>,
   ): { rows: Array<Row>; outcome: TableOutcome } {
     const plan = planPaste(text, { autoMatch });
     if (plan.kind === 'hold') {
@@ -419,7 +445,7 @@ export function createInviteDraft(
       rows: pasted,
       ignored,
     }: { rows: Array<Row>; ignored: Array<string> } =
-      plan.kind === 'insert' ? plan : { rows: positional(), ignored: [] };
+      plan.kind === 'insert' ? plan : { rows: templateRows(text), ignored: [] };
     // The grid writes the rows after this returns: their errors are not known yet.
     return {
       rows: pasted,

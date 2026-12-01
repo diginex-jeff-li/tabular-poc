@@ -355,7 +355,12 @@ export default defineComponent({
         void saveErrors.value;
         return column.render(props.row);
       }
-      return <span class="truncate">{String(props.row[colId] ?? '')}</span>;
+      const value = props.row[colId];
+      if (choices.value?.length === 0 && (value ?? '') === '') {
+        // Nothing to pick here: the cell reads as not applicable.
+        return <span class="text-muted">—</span>;
+      }
+      return <span class="truncate">{String(value ?? '')}</span>;
     };
 
     return (): VNode => (

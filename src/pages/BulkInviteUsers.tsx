@@ -8,6 +8,10 @@
  * - Paste from Excel straight into the grid.
  * - An AI agent through WebMCP tools (or the `window.scInvite` bridge).
  *
+ * "Signed in as" stands in for login: the roles and groups a person may
+ * assign come from the server for the picked profile. Switching checks the
+ * draft again and changes no row.
+ *
  * The rules (normalizing every way in, Status, agent proposed, unmapped
  * tables, the Send gate) live in the invite draft module
  * (`utils/inviteDraft.ts`); this page renders it and adapts the grid to it.
@@ -22,24 +26,45 @@
  */
 import UAlert from '@nuxt/ui/components/Alert.vue';
 import UButton from '@nuxt/ui/components/Button.vue';
-import { useAsyncState, useFileDialog, useObjectUrl } from '@vueuse/core';
+import {
+  useAsyncState,
+  useFileDialog,
+  useLocalStorage,
+  useObjectUrl,
+} from '@vueuse/core';
 import ColumnMappingPanel from 'components/ColumnMappingPanel';
 import DataGrid from 'components/DataGrid';
+import ProfileSwitcher from 'components/ProfileSwitcher';
 import { useAgentTools } from 'composables/useAgentTools';
 import { useInviteDraftStorage } from 'composables/useInviteDraftStorage';
 import { normalizeInviteRow } from 'utils/draftRow';
 import { createInviteTools } from 'utils/inviteAgentTools';
-import { fetchInviteOptions, lookupTaken } from 'utils/inviteApi';
+import {
+  fetchDevProfiles,
+  fetchInviteOptions,
+  lookupTaken,
+  RequestError,
+} from 'utils/inviteApi';
 import { inviteColumns } from 'utils/inviteColumns';
 import { createInviteDraft, describeOutcome } from 'utils/inviteDraft';
 import { buildInviteWorkbook, readInviteWorkbook } from 'utils/inviteWorkbook';
-import { defineComponent, nextTick, ref, shallowRef, Transition } from 'vue';
+import {
+  computed,
+  defineComponent,
+  nextTick,
+  ref,
+  shallowRef,
+  Transition,
+} from 'vue';
 import type { InviteVocabulary } from 'contracts';
 import type { GridApi } from 'utils/gridApi';
+import type { LookupTaken } from 'utils/inviteDraft';
 import type { PropType, VNode } from 'vue';
 
-// The signed-in profile: its vocabulary and lookups come from the server.
-const PROFILE_ID = 'admin@acme.com';
+// The signed-in profile, kept between visits; a profile the server does
+// not know falls back to the default.
+const DEFAULT_PROFILE = 'admin@acme.com';
+const PROFILE_KEY = 'sc.invite-users.profile';
 
 const XLSX_TYPE =
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -52,11 +77,18 @@ const COMPACT_ALERT = {
   description: 'mt-0.5 text-xs text-muted',
 } as const;
 
-/** The invite draft and its grid, for one vocabulary. */
+/**
+ * The invite draft and its grid. The vocabulary is the signed-in profile's,
+ * read through the getter whenever it is used.
+ */
 const InviteWorkspace = defineComponent({
   name: 'InviteWorkspace',
   props: {
-    vocabulary: { type: Object as PropType<InviteVocabulary>, required: true },
+    vocabulary: {
+      type: Function as PropType<() => InviteVocabulary>,
+      required: true,
+    },
+    lookupTaken: { type: Function as PropType<LookupTaken>, required: true },
   },
   setup(props) {
     let grid: GridApi | null = null;
@@ -70,22 +102,17 @@ const InviteWorkspace = defineComponent({
 
     const draft = createInviteDraft(() => grid, {
       vocabulary,
-      lookupTaken: async (emails) => lookupTaken(PROFILE_ID, emails),
+      lookupTaken: props.lookupTaken,
       // The draft survives a reload.
       store: useInviteDraftStorage(),
     });
     const tools = createInviteTools(draft, vocabulary);
     const { webmcp } = useAgentTools('scInvite', tools);
 
-    function pasteParser(
-      clipboard: string,
-      positional: () => Array<Record<string, unknown>>,
-    ): Array<Record<string, unknown>> {
-      const { rows, outcome } = draft.paste(
-        clipboard,
-        { autoMatch: autoMatch.value },
-        positional,
-      );
+    function pasteParser(clipboard: string): Array<Record<string, unknown>> {
+      const { rows, outcome } = draft.paste(clipboard, {
+        autoMatch: autoMatch.value,
+      });
       animatePanels.value = false;
       notice.value = describeOutcome(outcome, 'paste');
       return rows;
@@ -149,7 +176,7 @@ const InviteWorkspace = defineComponent({
         size="xs"
         onClick={async () =>
           downloadXlsx(
-            await buildInviteWorkbook(vocabulary),
+            await buildInviteWorkbook(vocabulary()),
             'invite-users-template.xlsx',
           )
         }
@@ -163,7 +190,7 @@ const InviteWorkspace = defineComponent({
         size="xs"
         onClick={async () =>
           downloadXlsx(
-            await buildInviteWorkbook(vocabulary, grid?.getRows() ?? []),
+            await buildInviteWorkbook(vocabulary(), grid?.getRows() ?? []),
             'invite-users.xlsx',
           )
         }
@@ -204,7 +231,7 @@ const InviteWorkspace = defineComponent({
       data: [] as Array<Record<string, unknown>>,
       onSave: async () => draft.send(),
       normalizeRow: (row: Record<string, unknown>) =>
-        normalizeInviteRow(row, vocabulary),
+        normalizeInviteRow(row, vocabulary()),
       onUserEdit: draft.edited,
       pasteParser,
       onReady: (api: GridApi) => {
@@ -218,7 +245,10 @@ const InviteWorkspace = defineComponent({
       toolbarActions,
     };
 
-    const columns = inviteColumns(draft, vocabulary);
+    // The same column objects for every profile (they read the vocabulary
+    // when used); only a profile without a group choice gets a list
+    // without Groups.
+    const columns = computed(inviteColumns(draft, vocabulary));
 
     return (): VNode => (
       <div class="flex h-full flex-col">
@@ -263,7 +293,7 @@ const InviteWorkspace = defineComponent({
           </Transition>
         </div>
         <div class="min-h-0 flex-1">
-          <DataGrid columns={columns} {...gridProps} />
+          <DataGrid columns={columns.value} {...gridProps} />
         </div>
       </div>
     );
@@ -273,13 +303,60 @@ const InviteWorkspace = defineComponent({
 export default defineComponent({
   name: 'BulkInviteUsers',
   setup() {
-    const options = useAsyncState(
-      async () => fetchInviteOptions(PROFILE_ID),
-      null,
-    );
+    // The profile the page acts as: saved, and sent as `x-profile-id`. It
+    // changes only together with its vocabulary, once that has loaded.
+    const profileId = useLocalStorage(PROFILE_KEY, DEFAULT_PROFILE);
+    // The one vocabulary on the page: the draft and its check, the columns,
+    // the agent tools and the row cleanup read it through a getter.
+    const vocabulary = shallowRef<InviteVocabulary | null>(null);
+    // The pick shown in the switcher while its vocabulary loads.
+    const requested = shallowRef(profileId.value);
+    const loadError = shallowRef<unknown>(null);
+    const switchError = shallowRef<string | null>(null);
 
-    return (): VNode => {
-      if (options.error.value) {
+    /**
+     * Signs in as `id`: loads what it may assign, then switches the profile
+     * and the vocabulary at once. Until then the page keeps acting as the
+     * previous profile. The last pick wins; an unknown profile (a stale
+     * stored id) falls back to the default; a failed switch keeps the
+     * previous profile.
+     */
+    async function signIn(id: string): Promise<void> {
+      requested.value = id;
+      switchError.value = null;
+      try {
+        const next = await fetchInviteOptions(id);
+        if (requested.value === id) {
+          profileId.value = id;
+          vocabulary.value = next;
+          loadError.value = null;
+        }
+      } catch (error) {
+        if (requested.value !== id) {
+          return;
+        }
+        const unknown = error instanceof RequestError && error.status === 404;
+        if (unknown && id !== DEFAULT_PROFILE) {
+          await signIn(DEFAULT_PROFILE);
+        } else if (vocabulary.value) {
+          requested.value = profileId.value;
+          switchError.value = `Couldn't sign in as ${id} (${String(error)})`;
+        } else {
+          loadError.value = error;
+        }
+      }
+    }
+    // The vocabulary is asked for first: the page needs it, the list only
+    // feeds the switcher.
+    void signIn(requested.value);
+    const profiles = useAsyncState(fetchDevProfiles, []);
+
+    const currentVocabulary = (): InviteVocabulary => vocabulary.value;
+    const lookup: LookupTaken = async (emails) =>
+      lookupTaken(profileId.value, emails);
+
+    const body = (): VNode => {
+      if (loadError.value) {
         return (
           <div class="p-4">
             <UAlert
@@ -287,16 +364,38 @@ export default defineComponent({
               variant="soft"
               icon="i-lucide-circle-alert"
               title="Couldn't load the invite options"
-              description={`Roles and groups for ${PROFILE_ID} did not load (${String(options.error.value)}). Reload the page to try again.`}
+              description={`Roles and groups for ${requested.value} did not load (${String(loadError.value)}). Pick another profile, or reload the page to try again.`}
             />
           </div>
         );
       }
-      return options.state.value ? (
-        <InviteWorkspace vocabulary={options.state.value} />
+      return vocabulary.value ? (
+        <InviteWorkspace vocabulary={currentVocabulary} lookupTaken={lookup} />
       ) : (
         <p class="p-4 text-sm text-muted">Loading invite options…</p>
       );
     };
+
+    return (): VNode => (
+      <div class="flex h-full flex-col">
+        <div class="flex shrink-0 items-center justify-end gap-3 border-b border-default px-4 py-1.5">
+          {switchError.value ? (
+            <span class="text-xs text-error" role="alert">
+              {switchError.value}
+            </span>
+          ) : null}
+          {profiles.state.value.length > 0 ? (
+            <ProfileSwitcher
+              profiles={profiles.state.value}
+              profileId={requested.value}
+              onChange={(id: string) => void signIn(id)}
+            />
+          ) : (
+            <span class="text-xs text-muted">{`Signed in as ${requested.value}`}</span>
+          )}
+        </div>
+        <div class="min-h-0 flex-1">{body()}</div>
+      </div>
+    );
   },
 });

@@ -75,8 +75,10 @@ const outOfScope = (names: ReadonlyArray<string>) =>
  *   confirmed or edited it yet (`agentProposed`, owned by the invite draft module)
  * - not ready: the row fails `InviteRowSchema` (email format, names), names
  *   a role or a group not in the vocabulary, or one the inviter may not
- *   assign (`You can't assign <name>`), repeats an email within the invite
- *   draft (case-insensitive), or uses an email the server has not cleared
+ *   assign (`You can't assign <name>`), gives groups to a role not in
+ *   `groupMemberRoles` (SC15-766: `<Role> can't be in a group`), repeats an
+ *   email within the invite draft (case-insensitive), or uses an email the
+ *   server has not cleared
  *   (`emailLookups`: taken as an account or a pending invitation, or the
  *   lookup failed; with no answer yet the row is not ready but has no error)
  * - ready
@@ -96,6 +98,9 @@ export function checkReadyRows(
   const firstRowByEmail = new Map<string, number>();
   const { known, assignable } = vocabulary;
   const knownRoles: ReadonlySet<unknown> = new Set(known.roles);
+  const groupMemberRoles: ReadonlySet<unknown> = new Set(
+    vocabulary.groupMemberRoles,
+  );
   const knownGroups: ReadonlySet<string> = new Set(known.groups);
   const assignableGroups: ReadonlySet<string> = new Set(assignable.groups);
   const RowSchema = InviteRowSchema.extend({
@@ -105,7 +110,7 @@ export function checkReadyRows(
     }),
   });
 
-  function groupProblems(groups: unknown): Array<FieldProblem> {
+  function groupProblems(role: unknown, groups: unknown): Array<FieldProblem> {
     const problems: Array<FieldProblem> = [];
     const names = parseInviteGroups(groups);
     const unknown = names.filter((g) => !knownGroups.has(g));
@@ -120,6 +125,16 @@ export function checkReadyRows(
     );
     if (unassignable.length > 0) {
       problems.push({ field: 'groups', message: outOfScope(unassignable) });
+    }
+    if (
+      names.length > 0 &&
+      knownRoles.has(role) &&
+      !groupMemberRoles.has(role)
+    ) {
+      problems.push({
+        field: 'groups',
+        message: `${String(role)} can't be in a group`,
+      });
     }
     return problems;
   }
@@ -147,7 +162,7 @@ export function checkReadyRows(
       problems.push(...fieldProblems(result.error));
     }
     const emailValid = !problems.some((p) => p.field === 'email');
-    problems.push(...groupProblems(candidate.groups));
+    problems.push(...groupProblems(candidate.role, candidate.groups));
 
     const email = emailKey(candidate.email);
     if (!email) {
