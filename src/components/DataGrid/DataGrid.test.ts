@@ -1,9 +1,9 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { ROW_HEIGHT } from 'composables/useDataGrid';
 import { afterEach, describe, it, expect, vi } from 'vite-plus/test';
+import { userEvent } from 'vite-plus/test/browser/context';
 import { nextTick } from 'vue';
 import DataGrid from './DataGrid';
-import { useGridLayout } from './testLayout';
 import type { VueWrapper } from '@vue/test-utils';
 import type { GridApi, GridColumn } from 'utils/gridApi';
 
@@ -32,7 +32,8 @@ const DATA = [
   { id: 'r2', topic: 'Wages', risk: 'High' },
   { id: 'r3', topic: 'Air quality', risk: 'High' },
 ];
-useGridLayout();
+/** The page area the grid fills: 20 rows tall, toolbar and header included. */
+const VIEWPORT_HEIGHT = 20 * ROW_HEIGHT;
 
 let wrapper: VueWrapper | null = null;
 
@@ -47,8 +48,14 @@ async function mountGrid(
   onSave = vi.fn(async () => ({ errors: [], saved: 0 })),
   extra: Record<string, unknown> = {},
 ) {
+  // A one-row grid track sizes the div `mount` adds, so `h-full` resolves.
+  const viewport = document.createElement('div');
+  viewport.style.display = 'grid';
+  viewport.style.gridTemplateRows = '100%';
+  viewport.style.height = `${VIEWPORT_HEIGHT}px`;
+  document.body.append(viewport);
   wrapper = mount(DataGrid, {
-    attachTo: document.body,
+    attachTo: viewport,
     props: {
       columns: COLUMNS,
       data: DATA,
@@ -74,6 +81,22 @@ function root(w: VueWrapper) {
 async function editCell(w: VueWrapper, rowId: string, colId: string) {
   await cell(w, rowId, colId).trigger('dblclick');
   return cell(w, rowId, colId).get('[data-grid-editor] input');
+}
+
+/** A primary-button press on `target`, as a mouse or pen starts one. */
+async function pointerDown(
+  target: { element: Element },
+  init: PointerEventInit = {},
+) {
+  target.element.dispatchEvent(
+    new PointerEvent('pointerdown', {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      ...init,
+    }),
+  );
+  await flushPromises();
 }
 
 /** Topics of the body rows, top to bottom, as a person sees them. */
@@ -210,7 +233,7 @@ describe('DataGrid editing', () => {
 
   it('typing on the active cell replaces its value, as in Excel', async () => {
     const { wrapper: w } = await mountGrid();
-    await cell(w, 'r2', 'topic').trigger('pointerdown', { button: 0 });
+    await pointerDown(cell(w, 'r2', 'topic'));
     await root(w).trigger('keydown', { key: 'P' });
     const input = cell(w, 'r2', 'topic').get('[data-grid-editor] input');
     expect((input.element as HTMLInputElement).value).toBe('P');
@@ -243,7 +266,7 @@ describe('DataGrid editing', () => {
 describe('DataGrid selection', () => {
   it('moves the active cell with arrows and grows a range with Shift', async () => {
     const { wrapper: w } = await mountGrid();
-    await cell(w, 'r1', 'topic').trigger('pointerdown', { button: 0 });
+    await pointerDown(cell(w, 'r1', 'topic'));
     await root(w).trigger('keydown', { key: 'ArrowDown' });
     await root(w).trigger('keydown', { key: 'ArrowRight', shiftKey: true });
     await root(w).trigger('keydown', { key: 'ArrowDown', shiftKey: true });
@@ -258,7 +281,7 @@ describe('DataGrid selection', () => {
 
   it('never moves the active cell for keys typed in a header filter', async () => {
     const { wrapper: w } = await mountGrid();
-    await cell(w, 'r1', 'topic').trigger('pointerdown', { button: 0 });
+    await pointerDown(cell(w, 'r1', 'topic'));
     const filter = w.get('input[aria-label="Filter Topic"]');
     await filter.trigger('keydown', { key: 'ArrowDown' });
     await filter.trigger('keydown', { key: 'x' });
@@ -270,10 +293,10 @@ describe('DataGrid selection', () => {
 
   it('a drag that starts in a header filter never changes the range', async () => {
     const { wrapper: w } = await mountGrid();
-    await cell(w, 'r1', 'topic').trigger('pointerdown', { button: 0 });
+    await pointerDown(cell(w, 'r1', 'topic'));
     window.dispatchEvent(new PointerEvent('pointerup'));
     const filter = w.get('input[aria-label="Filter Topic"]');
-    await filter.trigger('pointerdown', { button: 0 });
+    await pointerDown(filter);
     await filter.trigger('mousedown', { button: 0 });
     await cell(w, 'r2', 'risk').trigger('pointerenter');
 
@@ -283,7 +306,7 @@ describe('DataGrid selection', () => {
 
   it('selects a whole column from its header title', async () => {
     const { wrapper: w } = await mountGrid();
-    await w.get('th span').trigger('pointerdown', { button: 0 });
+    await pointerDown(w.get('th span'));
     expect(
       w
         .findAll('[data-col-id="topic"]')
@@ -421,17 +444,18 @@ describe('DataGrid save errors', () => {
 });
 
 /**
- * Pastes `text` on `target` and lets the grid re-render. A real paste
- * carries its text on `clipboardData`; happy-dom's ClipboardEvent does not.
+ * Puts `text` on the clipboard and presses Ctrl+V (Cmd+V on macOS) with
+ * `target` focused, then lets the grid re-render. Returns the paste event.
  */
 async function paste(target: Element, text: string): Promise<Event> {
   // The grid's root listeners attach after the first render's post flush.
   await flushPromises();
-  const event = new Event('paste', { bubbles: true, cancelable: true });
-  Object.defineProperty(event, 'clipboardData', {
-    value: { getData: (type: string) => (type === 'text/plain' ? text : '') },
-  });
-  target.dispatchEvent(event);
+  await navigator.clipboard.writeText(text);
+  (target as HTMLElement).focus();
+  const pasted = Promise.withResolvers<Event>();
+  document.addEventListener('paste', pasted.resolve, { once: true });
+  await userEvent.paste();
+  const event = await pasted.promise;
   await flushPromises();
   return event;
 }
@@ -507,11 +531,11 @@ describe('DataGrid paste', () => {
   it('leaves a paste into a header filter to the filter', async () => {
     const onUserEdit = vi.fn();
     const { wrapper: w } = await mountGrid(undefined, { onUserEdit });
-    const event = await paste(
-      w.get('input[aria-label="Filter Topic"]').element,
-      'Noise\tLow',
-    );
+    const filter = w.get('input[aria-label="Filter Topic"]');
+    const event = await paste(filter.element, 'Noise\tLow');
     expect(event.defaultPrevented).toBe(false);
+    expect((filter.element as HTMLInputElement).value).toBe('Noise\tLow');
+    await filter.setValue('');
     expect(visibleTopics(w)).toHaveLength(3);
     expect(onUserEdit).not.toHaveBeenCalled();
   });
@@ -589,13 +613,6 @@ describe('DataGrid CSV export', () => {
   });
 
   it('downloads every row, filtered-out ones included, without read-only columns', async () => {
-    // happy-dom's Blob is foreign to Node's URL.createObjectURL: stub it.
-    const blobs: Array<Blob> = [];
-    vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
-      blobs.push(blob as Blob);
-      return 'blob:csv';
-    });
-    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     const clicked: Array<HTMLAnchorElement> = [];
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
       this: HTMLAnchorElement,
@@ -614,27 +631,24 @@ describe('DataGrid CSV export', () => {
 
     expect(clicked).toHaveLength(1);
     expect(clicked[0].download).toBe('grid.csv');
-    expect(clicked[0].href).toBe('blob:csv');
-    expect(await blobs[0].text()).toBe(
+    expect(clicked[0].href).toMatch(/^blob:/);
+    const download = await fetch(clicked[0].href);
+    expect(await download.text()).toBe(
       'Topic,Risk\r\nChild labor,Low\r\nWages,High\r\nAir quality,High',
     );
   });
 });
 
-/** Fires a copy on the grid and returns the text it put on the clipboard. */
+/** Presses Ctrl+C (Cmd+C on macOS) on the grid and returns the clipboard's text. */
 async function copy(w: VueWrapper): Promise<string> {
   await flushPromises();
-  let text = '';
-  const event = new Event('copy', { bubbles: true, cancelable: true });
-  Object.defineProperty(event, 'clipboardData', {
-    value: { setData: (_type: string, value: string) => (text = value) },
-  });
-  root(w).element.dispatchEvent(event);
-  return text;
+  (root(w).element as HTMLElement).focus();
+  await userEvent.copy();
+  return navigator.clipboard.readText();
 }
 
 describe('DataGrid virtualization', () => {
-  // Three screens of rows; the stubbed viewport shows 20.
+  // Three screens of rows; the viewport shows fewer than 20.
   const MANY = Array.from({ length: 60 }, (_, i) => ({
     id: `r${i + 1}`,
     topic: `Topic ${i + 1}`,
@@ -672,7 +686,7 @@ describe('DataGrid virtualization', () => {
   it('Ctrl+Shift+End selects to the last cell, shows it, and copies every row', async () => {
     const { wrapper: w } = await mountGrid(undefined, { data: MANY });
     expect(w.find('[data-row-id="r60"]').exists()).toBe(false);
-    await cell(w, 'r1', 'topic').trigger('pointerdown', { button: 0 });
+    await pointerDown(cell(w, 'r1', 'topic'));
     await root(w).trigger('keydown', {
       key: 'End',
       ctrlKey: true,
@@ -757,7 +771,7 @@ describe('DataGrid paste over a range', () => {
       columns: [STATUS, ...COLUMNS],
       data: DATA.map((row) => ({ ...row, status: 'Ready' })),
     });
-    await cell(w, 'r2', 'status').trigger('pointerdown', { button: 0 });
+    await pointerDown(cell(w, 'r2', 'status'));
     await release();
 
     const event = await paste(root(w).element, 'Noise\tLow\nDust\tMedium\n');
@@ -786,7 +800,7 @@ describe('DataGrid paste over a range', () => {
 
   it('adds the lines past the last row as new rows; after Escape a paste appends again', async () => {
     const { wrapper: w } = await mountGrid();
-    await cell(w, 'r3', 'topic').trigger('pointerdown', { button: 0 });
+    await pointerDown(cell(w, 'r3', 'topic'));
     await release();
 
     await paste(root(w).element, 'One\nTwo\nThree');
@@ -809,19 +823,14 @@ describe('DataGrid fill handle', () => {
   it('dragging the handle down copies the selection as one undoable write', async () => {
     const onUserEdit = vi.fn();
     const { wrapper: w } = await mountGrid(undefined, { onUserEdit });
-    await cell(w, 'r1', 'topic').trigger('pointerdown', { button: 0 });
-    await cell(w, 'r1', 'risk').trigger('pointerdown', {
-      button: 0,
-      shiftKey: true,
-    });
+    await pointerDown(cell(w, 'r1', 'topic'));
+    await pointerDown(cell(w, 'r1', 'risk'), { shiftKey: true });
     await release();
     expect(cell(w, 'r1', 'topic').find('[data-fill-handle]').exists()).toBe(
       false,
     );
 
-    await cell(w, 'r1', 'risk')
-      .get('[data-fill-handle]')
-      .trigger('pointerdown', { button: 0 });
+    await pointerDown(cell(w, 'r1', 'risk').get('[data-fill-handle]'));
     await cell(w, 'r3', 'risk').trigger('pointerenter');
     expect(cell(w, 'r3', 'topic').classes()).toContain('outline-dashed');
     await release();
@@ -850,7 +859,7 @@ describe('DataGrid column layout', () => {
   it('a header dragged onto another takes its place; keys, copy and paste follow', async () => {
     const { wrapper: w } = await mountGrid();
     const header = (id: string) => w.get(`[data-header-id="${id}"]`);
-    await header('topic').trigger('pointerdown', { button: 0, clientX: 10 });
+    await pointerDown(header('topic'), { clientX: 10 });
     header('risk').element.dispatchEvent(
       new PointerEvent('pointermove', { bubbles: true, clientX: 200 }),
     );
@@ -859,7 +868,7 @@ describe('DataGrid column layout', () => {
     expect(headers(w)).toEqual(['risk', 'topic']);
     expect(cell(w, 'r1', 'topic').attributes('aria-colindex')).toBe('3');
 
-    await cell(w, 'r1', 'risk').trigger('pointerdown', { button: 0 });
+    await pointerDown(cell(w, 'r1', 'risk'));
     await release();
     await root(w).trigger('keydown', { key: 'ArrowRight', shiftKey: true });
     expect(await copy(w)).toBe('Low\tChild labor');
@@ -887,15 +896,13 @@ describe('DataGrid column layout', () => {
     await toggleColumn('Topic');
     expect(w.find('[data-col-id="topic"]').exists()).toBe(false);
 
-    await cell(w, 'r1', 'risk').trigger('pointerdown', { button: 0 });
+    await pointerDown(cell(w, 'r1', 'risk'));
     await release();
     await root(w).trigger('keydown', { key: 'ArrowLeft', shiftKey: true });
     expect(await copy(w)).toBe('Low');
 
     await paste(root(w).element, 'High\tFire');
-    await cell(w, 'r1', 'risk')
-      .get('[data-fill-handle]')
-      .trigger('pointerdown', { button: 0 });
+    await pointerDown(cell(w, 'r1', 'risk').get('[data-fill-handle]'));
     await cell(w, 'r2', 'risk').trigger('pointerenter');
     await release();
 

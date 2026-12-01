@@ -32,7 +32,7 @@ const PlaceholderPage = defineComponent({
 
 // ── Helper to mount Application with a real router ──
 //
-// createMemoryHistory avoids URL/history issues under happy-dom. The router
+// createMemoryHistory keeps navigation off the test page's own URL. The router
 // includes the nav targets registered in config/router.ts.
 
 async function mountApplication(initialPath = '/') {

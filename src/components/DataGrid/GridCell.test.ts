@@ -1,8 +1,8 @@
 import { flushPromises, mount } from '@vue/test-utils';
+import { ROW_HEIGHT } from 'composables/useDataGrid';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { nextTick } from 'vue';
 import DataGrid from './DataGrid';
-import { useGridLayout } from './testLayout';
 import type { VueWrapper } from '@vue/test-utils';
 import type { GridColumn } from 'utils/gridApi';
 
@@ -36,7 +36,6 @@ const DATA = [
   { id: 'r2', name: 'Bo', groups: 'Electronics; Mars' },
   { id: 'r3', name: 'Admin', groups: 'Apparel' },
 ];
-useGridLayout();
 
 let wrapper: VueWrapper | null = null;
 
@@ -48,8 +47,15 @@ afterEach(() => {
 
 async function mountGrid() {
   const onUserEdit = vi.fn();
+  // The page area the grid fills: 20 rows tall, toolbar and header included.
+  // A one-row grid track sizes the div `mount` adds, so `h-full` resolves.
+  const viewport = document.createElement('div');
+  viewport.style.display = 'grid';
+  viewport.style.gridTemplateRows = '100%';
+  viewport.style.height = `${20 * ROW_HEIGHT}px`;
+  document.body.append(viewport);
   wrapper = mount(DataGrid, {
-    attachTo: document.body,
+    attachTo: viewport,
     props: {
       columns: COLUMNS,
       data: DATA,

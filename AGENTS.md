@@ -15,10 +15,12 @@ Requires Node >= 24 and pnpm >= 12. Use pnpm only.
 
 ```bash
 pnpm install          # install deps
+pnpm exec playwright install chromium  # once: headless Chromium for browser tests
 pnpm dev              # dev server: app + API (port 3500)
 pnpm build            # vp build → .output/ (Nitro: app + API in one server)
 node .output/server/index.mjs  # serve the build (PORT, SC_GRID_DATA_DIR)
-pnpm test             # vp test run (every test, one config)
+pnpm test             # vp test run (every project: browser, unit, happy-dom)
+pnpm exec vp test run --project browser  # one project (browser | unit | happy-dom)
 pnpm lint             # vp lint (Oxlint)
 pnpm fmt              # vp fmt (Oxfmt) on TypeScript files
 pnpm typecheck        # tsc --noEmit
@@ -41,7 +43,27 @@ Vue 3.5 + Vite+ (Vite 8) + TSX (NOT SFCs) + Nuxt UI v4 + Tailwind v4.
   `composables`, `utils`, and `contracts` → `src/contracts`. Everything else
   under `src/` is imported by relative path.
 - `vite.config.ts` is the only config: app, `nitro` (the server), `test`
-  (happy-dom for `src/`, node for `server/`), `lint`, `fmt` and `staged`.
+  (three Vitest projects, see Tests), `lint`, `fmt` and `staged`.
+
+### Tests
+
+`test.projects` in `vite.config.ts` splits the tests three ways; `pnpm test`
+runs them all.
+
+- **`browser`** — Vitest Browser Mode in headless Chromium (Playwright
+  provider, `@vitest/browser-playwright` pinned to Vite+'s bundled Vitest).
+  The files in `BROWSER_TESTS`: the `DataGrid` and `GridCell` tests,
+  `useDataGrid`, `ColumnMappingPanel`, `Application` and `test-infra`. The app's
+  Tailwind CSS is loaded, so tests get real layout, clipboard and focus: mount
+  the grid in a sized element, paste with `navigator.clipboard.writeText` and
+  `userEvent.paste()` (`vite-plus/test/browser/context`). Needs Chromium:
+  `pnpm exec playwright install chromium` (into `~/.cache/ms-playwright`).
+- **`unit`** — every other `src/**/*.test.ts` and `server/**/*.test.ts`, in
+  Node. No DOM: a test that needs one belongs in `browser`.
+- **`happy-dom`** — the files in `HAPPY_DOM_TESTS`, which need a DOM and have
+  not moved to `browser` yet: `src/pages/BulkInviteUsers.test.ts` and the
+  `useGridInteraction`, `inviteDraft` and `inviteAgentTools` tests (their grids
+  listen on `window`).
 
 ### Contracts (`src/contracts/`)
 
@@ -81,7 +103,7 @@ Nitro hosts, Effect runs the server logic, Zod guards the boundary.
   `Layer.effect` and read with `const x = yield* X`. Trust the installed
   `node_modules/effect/dist/**/*.d.ts`: DeepWiki's `Effect-TS/effect` answers
   with v3 or `effect/unstable/*` paths.
-- **Tests** are `server/**/*.test.ts` with `// @vitest-environment node`, on
+- **Tests** are `server/**/*.test.ts` in the `unit` project (Node), on
   `databaseLayer(':memory:')` from `server/runtime.ts`.
 - **`strictNullChecks` is off**, so checking a literal field
   (`column.editor === 'choices'`) does not narrow a union. Narrow with `in`:
@@ -164,7 +186,7 @@ own `computed`, never in the column `cell` function. Rows have a fixed
 | `CONTEXT.md` / `docs/adr/` | Domain glossary (bulk invite terms) and ADRs |
 | `src/composables/useAgentTools.ts` | Registers tools on `document.modelContext` (WebMCP) + `window.scInvite` bridge |
 | `src/composables/useInviteDraftStorage.ts` | Invite draft in localStorage (`/invite-users` only): rows + agent-proposed ids, saved on every draft check, restored on load |
-| `src/utils/test-infra.test.ts`                           | Test infrastructure tests (localStorage under happy-dom) |
+| `src/utils/test-infra.test.ts`                           | Test infrastructure tests (localStorage in the browser project) |
 | `server/runtime.ts` | Effect runtime: SQLite client + migrator, data dir from `SC_GRID_DATA_DIR` |
 | `server/http.ts` / `server/errors.ts` | `runApi` and the `STATUS` record / the `ApiError` union |
 | `server/migrations/` | Schema (`Role`, `RolePermission`, `GrantableRole`, `Group`, `Profile`, `ProfileGroupMembership`, `Invitation`) and seed |
