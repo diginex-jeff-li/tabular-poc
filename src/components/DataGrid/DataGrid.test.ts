@@ -888,7 +888,11 @@ describe('DataGrid column layout', () => {
     const header = (id: string) => w.get(`[data-header-id="${id}"]`);
     await pointerDown(header('topic'), { clientX: 10 });
     header('risk').element.dispatchEvent(
-      new PointerEvent('pointermove', { bubbles: true, clientX: 200 }),
+      new PointerEvent('pointermove', {
+        bubbles: true,
+        buttons: 1,
+        clientX: 200,
+      }),
     );
     await release();
 
