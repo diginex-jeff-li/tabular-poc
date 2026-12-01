@@ -37,7 +37,7 @@ const NamesSchema = z.array(z.string()).readonly();
  * splits. The grid's choices, the Excel template, the agent tools and the
  * ready-row check read `assignable`.
  */
-const InviteVocabularySchema = z.object({
+export const InviteVocabularySchema = z.object({
   /** Every role and group that exists. */
   known: z.object({ roles: NamesSchema, groups: NamesSchema }),
   /** What the inviter may grant. */

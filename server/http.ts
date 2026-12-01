@@ -1,30 +1,67 @@
-import { Cause, Exit, Option } from 'effect';
+import { Cause, Effect, Exit, Option } from 'effect';
 import { HTTPError } from 'nitro';
+import { z } from 'zod';
+import { InvalidRequest } from './errors';
 import { runtime } from './runtime';
 import type { ApiError } from './errors';
-import type { Effect } from 'effect';
-import type { SqlClient } from 'effect/sql/SqlClient';
+import type { ManagedRuntime } from 'effect';
+import type { H3Event } from 'nitro';
 
 // A tag missing here fails typecheck, so every ApiError has a status.
 const STATUS: { [K in ApiError['_tag']]: number } = {
+  InvalidRequest: 400,
   MigrationError: 500,
   SqlError: 500,
+  UnknownProfile: 404,
 };
 
-/** Runs a route's Effect; a typed failure becomes an `HTTPError` with its status. */
+/** What a route's Effect may require: the services the runtime provides. */
+type ApiServices = ManagedRuntime.ManagedRuntime.Services<typeof runtime>;
+
+/**
+ * Runs a route's Effect; a typed failure becomes an `HTTPError` with its
+ * status. A 500 answers a generic message and logs the cause on the server.
+ */
 export async function runApi<A>(
-  effect: Effect.Effect<A, ApiError, SqlClient>,
+  effect: Effect.Effect<A, ApiError, ApiServices>,
 ): Promise<A> {
   const exit = await runtime.runPromiseExit(effect);
   if (Exit.isSuccess(exit)) {
     return exit.value;
   }
   const error = Cause.findErrorOption(exit.cause);
-  if (Option.isNone(error)) {
-    throw Cause.squash(exit.cause);
+  if (Option.isNone(error) || STATUS[error.value._tag] >= 500) {
+    await runtime.runPromise(Effect.logError('Internal error', exit.cause));
+    throw new HTTPError('Internal error', { status: 500 });
   }
   throw new HTTPError(error.value.message, {
     status: STATUS[error.value._tag],
-    cause: error.value,
   });
 }
+
+/** Parses `value` with `schema`, or fails with a 400 naming what is wrong. */
+const parseWith = <S extends z.ZodType>(schema: S, value: unknown) => {
+  const result = schema.safeParse(value);
+  return result.success
+    ? Effect.succeed(result.data)
+    : Effect.fail(
+        new InvalidRequest({ message: z.prettifyError(result.error) }),
+      );
+};
+
+/** The JSON request body, parsed with `schema`. */
+export const readBody = <S extends z.ZodType>(event: H3Event, schema: S) =>
+  Effect.tryPromise({
+    try: () => event.req.json() as Promise<unknown>,
+    catch: () => new InvalidRequest({ message: 'Body is not valid JSON' }),
+  }).pipe(Effect.flatMap((body) => parseWith(schema, body)));
+
+/** The signed-in profile's id from the `x-profile-id` header. */
+export const profileIdOf = (event: H3Event) => {
+  const id = event.req.headers.get('x-profile-id');
+  return id
+    ? Effect.succeed(id)
+    : Effect.fail(
+        new InvalidRequest({ message: 'Missing x-profile-id header' }),
+      );
+};
