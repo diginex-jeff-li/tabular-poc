@@ -313,6 +313,9 @@ export default defineComponent({
     const requested = shallowRef(profileId.value);
     const loadError = shallowRef<unknown>(null);
     const switchError = shallowRef<string | null>(null);
+    // Counts sign-in requests; only the latest may change the page, even
+    // when an older one asked for the same profile.
+    let latestRequest = 0;
 
     /**
      * Signs in as `id`: loads what it may assign, then switches the profile
@@ -322,17 +325,18 @@ export default defineComponent({
      * previous profile.
      */
     async function signIn(id: string): Promise<void> {
+      const request = ++latestRequest;
       requested.value = id;
       switchError.value = null;
       try {
         const next = await fetchInviteOptions(id);
-        if (requested.value === id) {
+        if (request === latestRequest) {
           profileId.value = id;
           vocabulary.value = next;
           loadError.value = null;
         }
       } catch (error) {
-        if (requested.value !== id) {
+        if (request !== latestRequest) {
           return;
         }
         const unknown = error instanceof RequestError && error.status === 404;

@@ -293,6 +293,34 @@ describe('BulkInviteUsers signed in as', () => {
     expect(await lookupBy('dee@acme.com')).toBe('vn.lead@acme.com');
   });
 
+  it('an older request for the same profile cannot undo the latest pick', async () => {
+    const { w } = await mountPage();
+    const held = () => {
+      const gate = Promise.withResolvers<Response>();
+      server.mockImplementationOnce(async () => gate.promise);
+      return gate;
+    };
+    // vn.lead, then ops, then vn.lead again: three options requests in flight.
+    const firstVn = held();
+    const ops = held();
+    const lastVn = held();
+    await signInAs(w, 'vn.lead@acme.com');
+    await signInAs(w, 'ops@acme.com');
+    await signInAs(w, 'vn.lead@acme.com');
+
+    // The first vn.lead request fails while the last one is still pending.
+    firstVn.resolve(json({ message: 'Internal error' }, 500));
+    await flushPromises();
+    lastVn.resolve(json(VOCABULARIES['vn.lead@acme.com']));
+    ops.resolve(json(VOCABULARIES['ops@acme.com']));
+
+    await vi.waitFor(() =>
+      expect(localStorage.getItem(PROFILE_KEY)).toBe('vn.lead@acme.com'),
+    );
+    expect(switcher(w).element.value).toBe('vn.lead@acme.com');
+    expect(w.find('[role="alert"]').exists()).toBe(false);
+  });
+
   it('switching re-checks every row and changes none; the Role choices, the agent and the lookups follow', async () => {
     const { w, agent } = await mountPage();
     await paste(w, TWO_ROWS);
