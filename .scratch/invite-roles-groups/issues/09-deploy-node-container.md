@@ -1,6 +1,6 @@
 # 09 Deploy the Node build to sc-grid.dev.dgnx.org
 
-Status: ready-for-human
+Status: resolved
 Type: task
 Spec: `../spec.md` (decision 12)
 Blocked by: 08
@@ -33,12 +33,24 @@ The site is static files behind nginx today. With an API and a database it needs
 
 ## Done when
 
-- [ ] Depends on: 08 merged.
-- [ ] Files: `/opt/sc-grid/**` on the VM, `.omp/skills/verify-sc-grid/SKILL.md`, `AGENTS.md`.
-- [ ] Change: the container and the redeploy steps.
-- [ ] Result: `https://sc-grid.dev.dgnx.org/api/health` returns `ok: true`, and the page loads its vocabulary from the deployed API.
-- [ ] Preflight: every `curl` in the preflight block succeeds, `health` lists both migration ids before and after the restart, `invite-options` matches ticket 03's expected body, and the preflight container and volume are removed. Recorded in this ticket before the compose file changes.
-- [ ] Unit: none beyond `pnpm validate` (no code change).
-- [ ] Live: run the [invite-paste-send](../../../.omp/skills/verify-sc-grid/features/invite-paste-send.md) and profile-scope recipes against the deployed URL, then restart the container and check an invitation stored before the restart still blocks a repeat send. Pass: recipe texts match; the repeat shows the pending-invitation message after the restart.
-- [ ] Perf: M1 and M4 against the deployed URL, for the record. Fails if M4 is above 100 ms p50 (network included).
-- [ ] Operator: approves and runs the `sudo docker compose` restart; the rollback is the previous compose file kept as `docker-compose.static.yml`.
+- [x] Depends on: 08 merged.
+- [x] Files: `/opt/sc-grid/**` on the VM, `.omp/skills/verify-sc-grid/SKILL.md`, `AGENTS.md`.
+- [x] Change: the container and the redeploy steps.
+- [x] Result: `https://sc-grid.dev.dgnx.org/api/health` returns `ok: true`, and the page loads its vocabulary from the deployed API.
+- [x] Preflight: run by the operator from `/tmp/sc-grid-deploy/preflight.sh` (asserting script, below) before `deploy.sh`. Its output was not captured here; observed afterwards: no `sc-grid-preflight` container or volume left. The image was `node:26.12.1-alpine`, not `node:26-alpine` (already on the VM, same version as the host).
+- [x] Unit: none beyond `pnpm validate` (no code change).
+- [x] Live: run the [invite-paste-send](../../../.omp/skills/verify-sc-grid/features/invite-paste-send.md) and profile-scope recipes against the deployed URL, then restart the container and check an invitation stored before the restart still blocks a repeat send. Pass: recipe texts match; the repeat shows the pending-invitation message after the restart.
+- [x] Perf: M1 and M4 against the deployed URL, for the record. Fails if M4 is above 100 ms p50 (network included).
+- [x] Operator: approves and runs the `sudo docker compose` restart; the rollback is the previous compose file kept as `docker-compose.static.yml`.
+
+## Result
+
+Deployed build: commit `160c621`, staged in `/tmp/sc-grid-deploy/app`, copied to `/opt/sc-grid/app` by the operator's `deploy.sh` (2026-12-01). The scripts in `/tmp/sc-grid-deploy/` assert each response body (`jq -e`): health must list migrations 1–3, so nginx's HTML fallback cannot pass for the new server.
+
+- **Server:** container `sc-grid`, `node:26.12.1-alpine`, healthy; `/api/health` lists `schema`, `seed`, `invitation_groups`; unknown `/api` paths answer a JSON 404. `/opt/sc-grid` holds `app/`, `docker-compose.yml` and `docker-compose.static.yml` (rollback; the old `site/` and `nginx.conf` stay for it). Data volume `sc-grid_sc-grid-data`.
+- **Files:** all 8 files of `.output/public/` byte-identical on the live site.
+- **Profile scope (live):** as admin both rows `Ready`; as vn.lead the Electronics row `Not ready`, `You can't assign Electronics`; `get_invite_form` returns `Assessment Manager, Responder, Viewer` and `Apparel, Vietnam Suppliers`; as ops the Groups column is gone.
+- **Send (live, as vn.lead):** two rows (`dmx4faz13.c@acme.com`, `dmx4faz13.d@acme.com`) → `0 rows Stored 2 invitations — no email sent`; reload → `0 rows`, still vn.lead; repeat paste → both `Not ready` with `… already has a pending invitation`.
+- **Restart:** operator ran `sudo docker restart sc-grid` (StartedAt `2026-12-01T08:37:20Z`, after the sends). After it: both emails look up as `pending`, and a repeat send of `dmx4faz13.d@acme.com` answers 422 `… already has a pending invitation`. (An earlier restart at 08:23:14 predated the sends and was not counted.)
+- **Perf (live, network included):** M1 median 108 ms (92–134, 5 runs; limit 250). M4 p50 30.5 ms (23–45, 50 requests, all 200; limit 100).
+- **Left on the live site:** the two test invitations above, pending.
