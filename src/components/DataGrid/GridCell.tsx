@@ -136,7 +136,9 @@ const ChoiceEditor = defineComponent({
         aria-label="Edit cell"
         defaultOpen
         items={[...props.options]}
-        modelValue={props.value}
+        // `null`, not `undefined`, for an empty cell: an undefined model
+        // leaves the menu uncontrolled, and a pick then emits no update.
+        modelValue={props.value ?? null}
         searchTerm={term.value}
         onUpdate:searchTerm={(value: string) => {
           term.value = value;
