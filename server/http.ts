@@ -31,7 +31,9 @@ export async function runApi<A>(
   }
   const error = Cause.findErrorOption(exit.cause);
   if (Option.isNone(error) || STATUS[error.value._tag] >= 500) {
-    await runtime.runPromise(Effect.logError('Internal error', exit.cause));
+    // Log on Effect's default runtime: when the app runtime failed to build
+    // (the database would not open), running anything on it fails again.
+    await Effect.runPromise(Effect.logError('Internal error', exit.cause));
     throw new HTTPError('Internal error', { status: 500 });
   }
   throw new HTTPError(error.value.message, {
