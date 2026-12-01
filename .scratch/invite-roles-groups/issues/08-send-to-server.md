@@ -71,7 +71,7 @@ Waiting on Review: the operator tries a send and a refused send before merge.
 
 **Not proven.**
 
-- After a send, rows already sent stay in the grid, clean. Once they are next checked, their lookup reads `pending`, so they show `Not ready` with errors. They don't block a later send, because only changed rows are in the batch, but the grid then shows errors next to a send that passes. After a reload the draft restores them as unsent, and then they do block Send until the person deletes them. Whether the draft should drop sent rows is a product question this ticket leaves open.
+- ~~Sent rows stay in the grid~~ Resolved at review: the operator chose (a), so sent rows leave the draft and the grid's saved state (`GridSaveResponse.consumed`). A row edited mid-send stays as a change still to send, and a sent row deleted mid-send no longer leaves a phantom delete (commit `0c6dc4b`).
 - `Duplicate of row N` counts rows in the posted batch, which is the grid order only when every unsent row is new. After a sent row is edited, the batch order is added rows, then modified rows.
 - When an edit lands during a save, the grid's existing watcher clears the badge, so a send that stored rows shows no `Stored` badge if a row changed meanwhile.
-- Concurrent sends rely on the single serialized SQLite connection for the transaction. No test runs two sends at once.
+- Concurrent sends rely on the single serialized SQLite connection for the transaction. Checked on a disposable production build (2026-12-01): 5 rounds of two simultaneous sends of the same email gave 5 × 200 and 5 × 422 (`<email> already has a pending invitation`), exactly one stored invitation per email, no server errors. Not an automated test.
