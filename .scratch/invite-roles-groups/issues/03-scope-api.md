@@ -17,6 +17,7 @@ The page needs the signed-in profile's vocabulary and a way to ask which emails 
 - `GET /api/me/invite-options` (header `x-profile-id`) and `POST /api/profiles/lookup { emails: string[] }` (at most 2,000 emails) answering with `Accounts.taken`, bodies parsed and answered with Zod schemas in `src/contracts/user-invite/api.ts`.
 - `GET /api/dev/profiles`: the seeded profiles as `{ id, label }` for ticket 06's switcher. Prototype-only scaffolding standing in for login; the real product has no such route.
 - `server/http.ts`: a 500 (`SqlError`, `MigrationError`) answers a generic `Internal error` and logs the cause on the server. Ticket 01's `runApi` passes the error's own message to the client, which would expose database text once routes take user input. 4xx errors keep their messages.
+- `server/runtime.ts` and `server/http.ts`: add the `Scope` and `Accounts` layers to the one `ManagedRuntime` (over `databaseLayer`), and type `runApi`'s environment from the runtime (`ManagedRuntime.ManagedRuntime.Context<typeof runtime>`, or the equivalent in the installed `.d.ts`) instead of the fixed `SqlClient` it takes today. Routes then `yield*` services and never provide layers themselves. Tests build the same services over `databaseLayer(':memory:')`.
 
 ## Done when
 
