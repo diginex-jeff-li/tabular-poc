@@ -141,6 +141,8 @@ async function signInAs(w: VueWrapper, profileId: string) {
 
 /** Ctrl/Cmd+V of `text` with the grid's root focused. */
 async function paste(w: VueWrapper, text: string) {
+  // Only a focused document may write the clipboard.
+  window.focus();
   (w.get('[data-slot="root"][tabindex]').element as HTMLElement).focus();
   await navigator.clipboard.writeText(text);
   await userEvent.paste();

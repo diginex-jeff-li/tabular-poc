@@ -83,17 +83,25 @@ async function editCell(w: VueWrapper, rowId: string, colId: string) {
   return cell(w, rowId, colId).get('[data-grid-editor] input');
 }
 
-/** A primary-button press on `target`, as a mouse or pen starts one. */
+/**
+ * A primary-button press on `target`, as a mouse or pen starts one: at the
+ * target's centre, as a real press is. A press at (0, 0) would sit above
+ * and left of the grid, so the drag auto-scroll would scroll and select the
+ * nearest cell on the next frame.
+ */
 async function pointerDown(
   target: { element: Element },
   init: PointerEventInit = {},
 ) {
+  const box = target.element.getBoundingClientRect();
   target.element.dispatchEvent(
     new PointerEvent('pointerdown', {
       bubbles: true,
       cancelable: true,
       button: 0,
       buttons: 1,
+      clientX: box.left + box.width / 2,
+      clientY: box.top + box.height / 2,
       ...init,
     }),
   );
@@ -241,6 +249,7 @@ describe('DataGrid editing', () => {
   it('typing on the active cell replaces its value, as in Excel', async () => {
     const { wrapper: w } = await mountGrid();
     await pointerDown(cell(w, 'r2', 'topic'));
+    await release();
     await root(w).trigger('keydown', { key: 'P' });
     const input = cell(w, 'r2', 'topic').get('[data-grid-editor] input');
     expect((input.element as HTMLInputElement).value).toBe('P');
@@ -293,6 +302,7 @@ describe('DataGrid selection', () => {
   it('moves the active cell with arrows and grows a range with Shift', async () => {
     const { wrapper: w } = await mountGrid();
     await pointerDown(cell(w, 'r1', 'topic'));
+    await release();
     await root(w).trigger('keydown', { key: 'ArrowDown' });
     await root(w).trigger('keydown', { key: 'ArrowRight', shiftKey: true });
     await root(w).trigger('keydown', { key: 'ArrowDown', shiftKey: true });
@@ -308,6 +318,7 @@ describe('DataGrid selection', () => {
   it('never moves the active cell for keys typed in a header filter', async () => {
     const { wrapper: w } = await mountGrid();
     await pointerDown(cell(w, 'r1', 'topic'));
+    await release();
     const filter = w.get('input[aria-label="Filter Topic"]');
     await filter.trigger('keydown', { key: 'ArrowDown' });
     await filter.trigger('keydown', { key: 'x' });
@@ -353,6 +364,7 @@ describe('DataGrid selection', () => {
   it('selects a whole column from its header title', async () => {
     const { wrapper: w } = await mountGrid();
     await pointerDown(w.get('th span'));
+    await release();
     expect(
       w
         .findAll('[data-col-id="topic"]')
@@ -496,8 +508,11 @@ describe('DataGrid save errors', () => {
 async function paste(target: Element, text: string): Promise<Event> {
   // The grid's root listeners attach after the first render's post flush.
   await flushPromises();
-  await navigator.clipboard.writeText(text);
+  // Only a focused document may write the clipboard: focus before writing,
+  // or a test that runs first (or alone) fails with NotAllowedError.
+  window.focus();
   (target as HTMLElement).focus();
+  await navigator.clipboard.writeText(text);
   const pasted = Promise.withResolvers<Event>();
   document.addEventListener('paste', pasted.resolve, { once: true });
   await userEvent.paste();
@@ -688,6 +703,7 @@ describe('DataGrid CSV export', () => {
 /** Presses Ctrl+C (Cmd+C on macOS) on the grid and returns the clipboard's text. */
 async function copy(w: VueWrapper): Promise<string> {
   await flushPromises();
+  window.focus();
   (root(w).element as HTMLElement).focus();
   await userEvent.copy();
   return navigator.clipboard.readText();
@@ -733,6 +749,7 @@ describe('DataGrid virtualization', () => {
     const { wrapper: w } = await mountGrid(undefined, { data: MANY });
     expect(w.find('[data-row-id="r60"]').exists()).toBe(false);
     await pointerDown(cell(w, 'r1', 'topic'));
+    await release();
     await root(w).trigger('keydown', {
       key: 'End',
       ctrlKey: true,
