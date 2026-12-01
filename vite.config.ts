@@ -4,6 +4,7 @@ import cloudflare from '@cloudflare/oxlint-config/vite-plus';
 import ui from '@nuxt/ui/vite';
 import vue from '@vitejs/plugin-vue';
 import vueJsx from '@vitejs/plugin-vue-jsx';
+import { nitro } from 'nitro/vite';
 import AutoImport from 'unplugin-auto-import/vite';
 import { defineConfig, lazyPlugins } from 'vite-plus';
 
@@ -52,14 +53,18 @@ export default defineConfig({
       imports: ['vue'],
       dts: 'src/types/auto-imports.d.ts',
     }),
+    nitro(),
   ]),
+  nitro: {
+    serverDir: './server',
+  },
   build: {
     target: 'esnext',
   },
   test: {
     globals: true,
     environment: 'happy-dom',
-    include: ['src/**/*.test.ts'],
+    include: ['src/**/*.test.ts', 'server/**/*.test.ts'],
   },
   staged: {
     '*.{ts,tsx}': ['vp lint', 'vp fmt --check'],

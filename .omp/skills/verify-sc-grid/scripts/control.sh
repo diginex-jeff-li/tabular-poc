@@ -2,10 +2,10 @@
 # Launch, check and stop one disposable sc-grid dev server for a verification run.
 #
 #   control.sh launch            start on a free port; prints RUN_ID, URL, EVIDENCE
-#   control.sh doctor <RUN_ID>   read-only: is this instance ours, up and serving the app?
+#   control.sh doctor <RUN_ID>   is this instance ours, up, serving the app, and is the API healthy?
 #   control.sh stop <RUN_ID>     kill the server this run started; evidence is kept
 #
-# Run state: /tmp/verify-sc-grid/<RUN_ID>/{pid,port,dev.log}
+# Run state: /tmp/verify-sc-grid/<RUN_ID>/{pid,port,dev.log,data/}   (data/ is this run's SQLite database)
 # Evidence:  <repo>/reports/verify-sc-grid/<RUN_ID>/   (reports/ is gitignored)
 set -euo pipefail
 
@@ -36,10 +36,11 @@ launch() {
   echo "$port" >"$dir/port"
   # setsid gives the server its own process group, so stop kills exactly it.
   # Run the local vp binary itself: `pnpm exec` would move it to another group.
+  # SC_GRID_DATA_DIR gives the run its own database, deleted with the run state.
   # Single quotes are deliberate: $$, $1 and $2 expand in the child shell.
   # shellcheck disable=SC2016
   (cd "$REPO" || exit 1
-    setsid bash -c 'echo $$ >"$1"; exec ./node_modules/.bin/vp dev --host 127.0.0.1 --port "$2" --strictPort' \
+    SC_GRID_DATA_DIR="$dir/data" setsid bash -c 'echo $$ >"$1"; exec ./node_modules/.bin/vp dev --host 127.0.0.1 --port "$2" --strictPort' \
       _ "$dir/pid" "$port" </dev/null >"$dir/dev.log" 2>&1 &)
   for _ in $(seq 1 60); do
     if (doctor "$run_id") >/dev/null 2>&1; then
@@ -67,9 +68,11 @@ doctor() {
   owner="$(ss -ltnpH "sport = :$port" 2>/dev/null | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)"
   [[ -n "$owner" ]] || die "nothing listens on $port"
   [[ "$(ps -o pgid= -p "$owner" | tr -d ' ')" == "$pid" ]] || die "port $port is owned by pid $owner, not this run"
-  # Usable, not just listening: the shell page and the app entry both transform.
+  # Usable, not just listening: the shell page and the app entry both transform,
+  # and the API answers with its migrated database.
   curl -fsS "$url/" | grep -q '<div id="app">' || die "$url/ does not serve the app shell"
   curl -fsS -o /dev/null "$url/src/main.ts" || die "$url/src/main.ts does not transform"
+  curl -fsS "$url/api/health" | grep -q '"ok":true' || die "$url/api/health is not ok"
   echo "ok run=$1 url=$url pid=$pid commit=$(git -C "$REPO" rev-parse --short HEAD)$(git -C "$REPO" diff --quiet || echo '+dirty')"
 }
 

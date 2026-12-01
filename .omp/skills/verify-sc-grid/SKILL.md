@@ -25,7 +25,7 @@ URL=http://127.0.0.1:38573
 EVIDENCE=/abs/path/to/repo/reports/verify-sc-grid/20261201-122933-3841690
 ```
 
-Launch returns only once doctor passes. The server runs `vp dev` on the working tree, so uncommitted edits are what you drive. Its log is `/tmp/verify-sc-grid/<RUN_ID>/dev.log`.
+Launch returns only once doctor passes. The server runs `vp dev` on the working tree, so uncommitted edits are what you drive, the app and the API (`/api/*`) alike. Its log is `/tmp/verify-sc-grid/<RUN_ID>/dev.log`. The API's SQLite database lives in `/tmp/verify-sc-grid/<RUN_ID>/data/` (launch sets `SC_GRID_DATA_DIR`, which reaches Nitro's dev worker), freshly seeded, never the repo's `.data/`.
 
 Then open one omp-managed tab in an eval JS cell and keep using that cell's session. Name the tab after the run: omp's Chromium is shared, and a second run opening the same name would take over this tab.
 
@@ -46,7 +46,7 @@ Ready means the page is usable. The toolbar status (`[role=status]`) reads `0 ro
 .omp/skills/verify-sc-grid/scripts/control.sh doctor <RUN_ID>
 ```
 
-Read-only. It passes when the server process is alive, the port belongs to that process, `/` serves the app shell and `/src/main.ts` transforms. It prints the commit and `+dirty` for uncommitted changes. Run it first whenever anything looks off.
+It passes when the server process is alive, the port belongs to that process, `/` serves the app shell, `/src/main.ts` transforms and `GET /api/health` answers `"ok":true`. It changes no app state, though the first health call creates and seeds the run's database. It prints the commit and `+dirty` for uncommitted changes. Run it first whenever anything looks off.
 
 ## Drive
 
@@ -94,11 +94,11 @@ await browser.close({ name: TAB });
 .omp/skills/verify-sc-grid/scripts/control.sh stop <RUN_ID>
 ```
 
-`stop` kills only the process group this run launched and deletes `/tmp/verify-sc-grid/<RUN_ID>/`. Evidence in `reports/verify-sc-grid/<RUN_ID>/` stays (`reports/` is gitignored). Downloads land in omp's temp download folder; copy any you cite into `$EVIDENCE` before cleanup.
+`stop` kills only the process group this run launched and deletes `/tmp/verify-sc-grid/<RUN_ID>/`, the run's database with it. Evidence in `reports/verify-sc-grid/<RUN_ID>/` stays (`reports/` is gitignored). Downloads land in omp's temp download folder; copy any you cite into `$EVIDENCE` before cleanup.
 
 ## Isolation
 
-Runs never share state. Each launch takes a new free port, which is a new browser origin with empty localStorage, and its own tab name `verify-sc-grid-<RUN_ID>`. The compliance library is in memory per page load. Two runs can drive side by side. Drive only an instance and tab your own `launch` printed.
+Runs never share state. Each launch takes a new free port, which is a new browser origin with empty localStorage, its own database under its run state, and its own tab name `verify-sc-grid-<RUN_ID>`. The compliance library is in memory per page load. Two runs can drive side by side. Drive only an instance and tab your own `launch` printed.
 
 ## Deployed instance
 

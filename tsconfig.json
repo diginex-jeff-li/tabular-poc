@@ -23,5 +23,5 @@
       "contracts": ["./src/contracts/index.ts"]
     }
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx"]
+  "include": ["src/**/*.ts", "src/**/*.tsx", "server/**/*.ts"]
 }

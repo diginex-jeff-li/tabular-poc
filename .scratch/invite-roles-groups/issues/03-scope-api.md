@@ -16,6 +16,7 @@ The page needs the signed-in profile's vocabulary and a way to ask which emails 
 - `server/services/Accounts.ts`: `taken(emails)` returning `Array<{ email, reason: 'member' | 'pending' }>` for the emails that have a `Profile` (`member`), compared case-insensitively. Ticket 08 adds `pending` for emails with a `PENDING` invitation; the contract carries the reason from the start so 04 never has to change shape.
 - `GET /api/me/invite-options` (header `x-profile-id`) and `POST /api/profiles/lookup { emails: string[] }` (at most 2,000 emails) answering with `Accounts.taken`, bodies parsed and answered with Zod schemas in `src/contracts/user-invite/api.ts`.
 - `GET /api/dev/profiles`: the seeded profiles as `{ id, label }` for ticket 06's switcher. Prototype-only scaffolding standing in for login; the real product has no such route.
+- `server/http.ts`: a 500 (`SqlError`, `MigrationError`) answers a generic `Internal error` and logs the cause on the server. Ticket 01's `runApi` passes the error's own message to the client, which would expose database text once routes take user input. 4xx errors keep their messages.
 
 ## Done when
 

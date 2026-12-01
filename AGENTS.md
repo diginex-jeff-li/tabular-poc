@@ -5,8 +5,9 @@
 Spreadsheet-style grid prototype — compliance library admin grid and bulk
 invite page on TanStack Table (Nuxt UI `UTable`). One package at the repo root:
 a Vue 3.5 + TSX admin app (port 3500) on Vite+ (Vite 8), Nuxt UI v4 and
-Tailwind v4. Both pages (`/` and `/invite-users`) render the `DataGrid`
-component. The shared Zod schemas live in `src/contracts/`.
+Tailwind v4, with a Nitro + Effect API over SQLite in `server/`. Both pages
+(`/` and `/invite-users`) render the `DataGrid` component. The shared Zod
+schemas live in `src/contracts/`.
 
 Requires Node >= 24 and pnpm >= 12. Use pnpm only.
 
@@ -14,8 +15,9 @@ Requires Node >= 24 and pnpm >= 12. Use pnpm only.
 
 ```bash
 pnpm install          # install deps
-pnpm dev              # dev server (port 3500)
-pnpm build            # vp build → dist/
+pnpm dev              # dev server: app + API (port 3500)
+pnpm build            # vp build → .output/ (Nitro: app + API in one server)
+node .output/server/index.mjs  # serve the build (PORT, SC_GRID_DATA_DIR)
 pnpm test             # vp test run (every test, one config)
 pnpm lint             # vp lint (Oxlint)
 pnpm fmt              # vp fmt (Oxfmt) on TypeScript files
@@ -38,15 +40,52 @@ Vue 3.5 + Vite+ (Vite 8) + TSX (NOT SFCs) + Nuxt UI v4 + Tailwind v4.
 - Vite resolve aliases (mirrored in `tsconfig.json` paths): `components`,
   `composables`, `utils`, and `contracts` → `src/contracts`. Everything else
   under `src/` is imported by relative path.
-- `vite.config.ts` is the only config: app, `test` (happy-dom), `lint`, `fmt`
-  and `staged`.
+- `vite.config.ts` is the only config: app, `nitro` (the server), `test`
+  (happy-dom for `src/`, node for `server/`), `lint`, `fmt` and `staged`.
 
 ### Contracts (`src/contracts/`)
 
-Zod schemas only (no oRPC — backend was removed for the prototype), imported as
+Zod schemas only (no oRPC), shared by the grid and the server, imported as
 `'contracts'`. Per-resource folders hold `schemas/` behind a barrel `index.ts`;
 `src/contracts/index.ts` aggregates them. The save result every `onSave`
 returns is the grid's `GridSaveResponse` (`utils/gridApi.ts`), not a contract.
+
+### Server (`server/`)
+
+Nitro hosts, Effect runs the server logic, Zod guards the boundary.
+
+- **Nitro** (`nitro` pinned to a release candidate) runs as a Vite plugin with
+  `serverDir: './server'`. File routes live in `server/routes/`; it serves the
+  API and the SPA in `pnpm dev` and from the `.output/` build. Handlers use
+  `defineHandler` and `HTTPError` from `'nitro'`; read the query from
+  `event.url.searchParams` (there is no `getQuery`). `routes/api/[...].ts`
+  answers any other `/api` path with a JSON 404, because Nitro would serve
+  `index.html` with a 200.
+- **Effect 4.1** holds services, the database client, migrations and typed
+  errors. `server/runtime.ts` is a `ManagedRuntime` over
+  `SqliteClient` + `SqliteMigrator` (`@effect/sql-sqlite-node`, Node's built-in
+  `node:sqlite`). The database is `$SC_GRID_DATA_DIR/sc-grid.sqlite` (default
+  `.data/`, gitignored), created and migrated on the first API call. Migrations
+  are a `Migrator.fromRecord` in `server/migrations/`; the seed is migration
+  `0002_seed`. Add a migration rather than editing an applied one.
+- **One error map.** Every route runs its Effect through `runApi`
+  (`server/http.ts`). Add a new tagged error to `ApiError` (`server/errors.ts`)
+  and its status to `STATUS`; a missing entry or an unlisted error fails
+  `pnpm typecheck`.
+- **Zod** schemas from `src/contracts` parse request and response bodies. No
+  Effect `HttpApi`, no `db0`.
+- **Imports.** `effect/sql/SqlClient`, `effect/sql/Migrator`,
+  `effect/sql/SqlError`; `SqliteClient` and `SqliteMigrator` from
+  `@effect/sql-sqlite-node`. Services are
+  `class X extends Context.Service<X, Shape>()('X') {}`, built with
+  `Layer.effect` and read with `const x = yield* X`. Trust the installed
+  `node_modules/effect/dist/**/*.d.ts`: DeepWiki's `Effect-TS/effect` answers
+  with v3 or `effect/unstable/*` paths.
+- **Tests** are `server/**/*.test.ts` with `// @vitest-environment node`, on
+  `databaseLayer(':memory:')` from `server/runtime.ts`.
+- **`strictNullChecks` is off**, so checking a literal field
+  (`column.editor === 'choices'`) does not narrow a union. Narrow with `in`:
+  `'choicesFor' in column`, as the grid does with `'options' in column`.
 
 ## Conventions
 
@@ -125,6 +164,9 @@ own `computed`, never in the column `cell` function. Rows have a fixed
 | `src/composables/useAgentTools.ts` | Registers tools on `document.modelContext` (WebMCP) + `window.scInvite` bridge |
 | `src/composables/useInviteDraftStorage.ts` | Invite draft in localStorage (`/invite-users` only): rows + agent-proposed ids, saved on every draft check, restored on load |
 | `src/utils/test-infra.test.ts`                           | Test infrastructure tests (localStorage under happy-dom) |
+| `server/runtime.ts` | Effect runtime: SQLite client + migrator, data dir from `SC_GRID_DATA_DIR` |
+| `server/http.ts` / `server/errors.ts` | `runApi` and the `STATUS` record / the `ApiError` union |
+| `server/migrations/` | Schema (`Role`, `RolePermission`, `GrantableRole`, `Group`, `Profile`, `ProfileGroupMembership`, `Invitation`) and seed |
 | `src/contracts/compliance-library/schemas/index.ts`       | Zod schema for compliance library entity              |
 | `.wayfinder/map.md`                                       | Wayfinder decision map                                |
 | `knip.json`                                               | Dead code detection config                            |
