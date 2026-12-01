@@ -177,6 +177,30 @@ describe('invite draft', () => {
       expect(await draft.send()).toEqual({ errors: [], saved: 1 });
       expect(statuses(draft)).toEqual(['Ready']);
     });
+
+    it('Send checks the rows as they are when it finishes, not when it started', async () => {
+      const { draft, grid } = setup();
+      const [id] = grid.api.importRows([ann]);
+      const sending = draft.send();
+      // A person changes the email while Send waits for ann's lookup.
+      grid.editCell({ rowId: id, colId: 'email' }, 'jane.doe@acme.com');
+
+      const { errors, saved } = await sending;
+      expect(saved).toBe(0);
+      expect(errors.map((e) => e.message)).toEqual([
+        'jane.doe@acme.com already has an account',
+      ]);
+    });
+
+    it("an agent's whole-line row is looked up by the email it splits into", async () => {
+      const { draft } = setup();
+      await draft.add([{ email: 'jane.doe@acme.com Jane Doe Viewer' }]);
+
+      expect(draft.rows()[0]).toMatchObject({ email: 'jane.doe@acme.com' });
+      expect(messages(draft)).toEqual([
+        'jane.doe@acme.com already has an account',
+      ]);
+    });
   });
 
   describe('agent proposed', () => {

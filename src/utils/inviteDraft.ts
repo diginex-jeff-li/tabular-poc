@@ -241,13 +241,31 @@ export function createInviteDraft(
     return errors;
   }
 
-  /** Waits for every email in the draft to be answered, then checks. */
-  async function settle(): Promise<Array<GridSaveError>> {
+  /** The draft's emails as they are now. */
+  function draftEmails(): Array<string> {
     const g = grid();
-    if (g) {
-      await lookUp(emailsOf(g.getRows()));
+    return g ? emailsOf(g.getRows()) : [];
+  }
+
+  /**
+   * Waits until every email in the draft as it is now has an answer, then
+   * checks. One pass asks again about emails whose lookup failed; then it
+   * loops while a row's email has no answer yet, because a row can change
+   * while a lookup runs and its new email must be answered too.
+   */
+  async function settle(): Promise<Array<GridSaveError>> {
+    await lookUp(draftEmails());
+    for (;;) {
+      const emails = draftEmails();
+      const unanswered = emails.some(
+        (email) =>
+          email !== '' && (lookups.has(email) || !emailLookups.has(email)),
+      );
+      if (!unanswered) {
+        return paint();
+      }
+      await lookUp(emails);
     }
-    return paint();
   }
 
   function status(row: Row): InviteRowStatus {
@@ -264,27 +282,24 @@ export function createInviteDraft(
       }));
   }
 
-  /** The agent appends rows, once the server has answered for their emails. */
+  /**
+   * The agent appends rows. The grid normalizes them (a whole line splits
+   * into its email), so the lookup waits until they are written.
+   */
   async function add(newRows: Array<Row>): Promise<Array<string>> {
-    await lookUp(emailsOf(newRows));
     const ids = api().addRows(newRows);
-    check();
+    await settle();
     return ids;
   }
 
   /**
-   * The agent patches rows, once the server has answered for their emails;
-   * resolving a needs-review row makes it agent proposed.
+   * The agent patches rows, then waits for their emails' answers; resolving
+   * a needs-review row makes it agent proposed.
    */
   async function update(patches: Array<{ id: string } & Row>): Promise<{
     updated: Array<string>;
     missing: Array<string>;
   }> {
-    await lookUp(
-      patches.map((p) =>
-        emailKey('email' in p ? p.email : rowById(p.id)?.email),
-      ),
-    );
     const wasReview = new Set(
       patches.flatMap((p) => {
         const row = rowById(p.id);
@@ -297,7 +312,7 @@ export function createInviteDraft(
         agentProposed.add(id);
       }
     }
-    check();
+    await settle();
     return result;
   }
 
@@ -369,20 +384,20 @@ export function createInviteDraft(
   }
 
   /**
-   * A person's table enters the draft as one undo step, once the server has
-   * answered for its emails (so the outcome counts every error).
+   * A person's table enters the draft as one undo step; the outcome waits for
+   * its emails' answers, so it counts every error.
    */
   async function insert(
     newRows: Array<Row>,
     ignored: Array<string>,
   ): Promise<TableOutcome> {
-    await lookUp(emailsOf(newRows));
     api().importRows(newRows);
+    const errors = await settle();
     return {
       kind: 'added',
       added: newRows.length,
       ignored,
-      errors: checked.errors.length,
+      errors: errors.length,
     };
   }
 
