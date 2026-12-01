@@ -1,10 +1,16 @@
 import { useDataGrid } from 'composables/useDataGrid';
-import { INVITE_VOCABULARY } from 'contracts';
 import { normalizeInviteRow } from 'utils/draftRow';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { effectScope } from 'vue';
 import { createInviteDraft, describeOutcome } from './inviteDraft';
-import type { InviteDraft, InviteDraftStore, StoredDraft } from './inviteDraft';
+import { TEST_VOCABULARY } from './testVocabulary';
+import type {
+  InviteDraft,
+  InviteDraftStore,
+  LookupTaken,
+  StoredDraft,
+} from './inviteDraft';
+import type { TakenEmail } from 'contracts';
 import type { EffectScope } from 'vue';
 
 // The draft runs on the page's grid adapter, headless: each grid in its own
@@ -12,7 +18,23 @@ import type { EffectScope } from 'vue';
 // the page, the grid reports a person's writes to the draft (`edited`).
 const scopes: Array<EffectScope> = [];
 
-function setup(store?: InviteDraftStore) {
+const TAKEN: Record<string, TakenEmail['reason']> = {
+  'jane.doe@acme.com': 'member',
+  'bo@acme.com': 'pending',
+};
+
+/** The server's lookup, answering on a later task. */
+const fakeLookup = () =>
+  vi.fn<LookupTaken>(async (emails) => {
+    await new Promise((resolve) => {
+      setTimeout(resolve);
+    });
+    return emails.flatMap((email) =>
+      email in TAKEN ? [{ email, reason: TAKEN[email] }] : [],
+    );
+  });
+
+function setup(store?: InviteDraftStore, lookupTaken = fakeLookup()) {
   const scope = effectScope();
   scopes.push(scope);
   const grid = scope.run(() =>
@@ -20,13 +42,13 @@ function setup(store?: InviteDraftStore) {
       data: [],
       columns: [],
       onSave: vi.fn(),
-      normalizeRow: (row) => normalizeInviteRow(row, INVITE_VOCABULARY),
+      normalizeRow: (row) => normalizeInviteRow(row, TEST_VOCABULARY),
       onUserEdit: (ids) => draft.edited(ids),
     }),
   );
   const draft = createInviteDraft(() => grid.api, {
-    vocabulary: INVITE_VOCABULARY,
-    existingEmails: new Set(['jane.doe@acme.com']),
+    vocabulary: TEST_VOCABULARY,
+    lookupTaken,
     store,
   });
   /** A person ticks the rows and deletes them in the grid. */
@@ -36,7 +58,7 @@ function setup(store?: InviteDraftStore) {
     }
     grid.deleteSelected();
   };
-  return { grid, draft, personDeletes };
+  return { grid, draft, personDeletes, lookupTaken };
 }
 
 /** The test adapter for the draft's store: a plain object. */
@@ -68,6 +90,7 @@ const tomFixed = {
   role: 'Viewer',
 };
 const statuses = (draft: InviteDraft) => draft.rows().map((r) => r.status);
+const messages = (draft: InviteDraft) => draft.errors().map((e) => e.message);
 
 describe('invite draft', () => {
   afterEach(() => {
@@ -76,13 +99,14 @@ describe('invite draft', () => {
     }
   });
 
-  it('normalizes what a person imports, checks every row and paints the errors', () => {
+  it('normalizes what a person imports, checks every row and paints the errors', async () => {
     const { draft, grid } = setup();
     grid.api.importRows([
       { ...ann, email: ' ANN@acme.com ', role: 'viewer' },
       { ...ann, email: 'jane.doe@acme.com' },
       TOM_LINE,
     ]);
+    await draft.settle();
 
     expect(draft.rows()[0]).toMatchObject({
       email: 'ann@acme.com',
@@ -92,42 +116,105 @@ describe('invite draft', () => {
     expect(grid.errorList.value).toEqual(draft.errors());
   });
 
+  describe('existing accounts, from the server', () => {
+    it("a person's write is not ready until the lookup answers, then is worded by reason", async () => {
+      const { draft, grid } = setup();
+      grid.api.importRows([
+        ann,
+        { ...ann, email: 'jane.doe@acme.com' },
+        { ...ann, email: 'bo@acme.com' },
+      ]);
+      expect(statuses(draft)).toEqual(['Not ready', 'Not ready', 'Not ready']);
+      expect(draft.errors()).toEqual([]);
+
+      await vi.waitFor(() =>
+        expect(statuses(draft)).toEqual(['Ready', 'Not ready', 'Not ready']),
+      );
+      expect(messages(draft)).toEqual([
+        'jane.doe@acme.com already has an account',
+        'bo@acme.com already has a pending invitation',
+      ]);
+      expect(grid.errorList.value).toEqual(draft.errors());
+    });
+
+    it('an email already looked up is not asked again', async () => {
+      const { draft, grid, lookupTaken } = setup();
+      grid.api.importRows([{ ...ann, email: 'jane.doe@acme.com' }]);
+      await draft.settle();
+      grid.api.importRows([{ ...ann, email: 'Jane.Doe@acme.com ' }, ann]);
+      await draft.settle();
+      await draft.add([{ ...ann, email: 'jane.doe@acme.com' }]);
+
+      expect(lookupTaken.mock.calls).toEqual([
+        [['jane.doe@acme.com']],
+        [['ann@acme.com']],
+      ]);
+    });
+
+    it('Send waits for a lookup still running after a paste', async () => {
+      const { draft, grid } = setup();
+      grid.api.importRows([ann, { ...ann, email: 'jane.doe@acme.com' }]);
+      const { errors, saved } = await draft.send();
+      expect(saved).toBe(0);
+      expect(errors.map((e) => e.message)).toEqual([
+        'jane.doe@acme.com already has an account',
+      ]);
+    });
+
+    it('a failed lookup leaves the row not ready, says so, and the next check asks again', async () => {
+      const lookupTaken = vi.fn<LookupTaken>(async () => {
+        throw new Error('offline');
+      });
+      const { draft, grid } = setup(undefined, lookupTaken);
+      grid.api.importRows([ann]);
+      await draft.settle();
+      expect(statuses(draft)).toEqual(['Not ready']);
+      expect(messages(draft)).toEqual([
+        "Couldn't check whether ann@acme.com already has an account",
+      ]);
+
+      lookupTaken.mockResolvedValue([]);
+      expect(await draft.send()).toEqual({ errors: [], saved: 1 });
+      expect(statuses(draft)).toEqual(['Ready']);
+    });
+  });
+
   describe('agent proposed', () => {
-    function proposed() {
+    async function proposed() {
       const s = setup();
       const [tom] = s.grid.api.importRows([TOM_LINE]);
-      s.draft.update([{ id: tom, ...tomFixed }]);
+      await s.draft.update([{ id: tom, ...tomFixed }]);
       return { ...s, tom };
     }
 
-    it('an agent resolving a needs-review row marks it and blocks Send', () => {
-      const { draft } = proposed();
+    it('an agent resolving a needs-review row marks it and blocks Send', async () => {
+      const { draft } = await proposed();
       expect(statuses(draft)).toEqual(['Agent proposed']);
-      expect(draft.send()).toMatchObject({ saved: 0 });
+      expect(await draft.send()).toMatchObject({ saved: 0 });
     });
 
-    it('a person confirming it unblocks Send', () => {
-      const { draft, tom } = proposed();
+    it('a person confirming it unblocks Send', async () => {
+      const { draft, tom } = await proposed();
       draft.confirm(tom);
       expect(statuses(draft)).toEqual(['Ready']);
-      expect(draft.send()).toEqual({ errors: [], saved: 1 });
+      expect(await draft.send()).toEqual({ errors: [], saved: 1 });
     });
 
-    it('a person editing it in the grid clears the mark', () => {
-      const { draft, grid, tom } = proposed();
+    it('a person editing it in the grid clears the mark', async () => {
+      const { draft, grid, tom } = await proposed();
       grid.editCell({ rowId: tom, colId: 'firstName' }, 'Thomas');
       expect(statuses(draft)).toEqual(['Ready']);
     });
 
-    it('an agent editing a row that did not need review does not mark it', () => {
+    it('an agent editing a row that did not need review does not mark it', async () => {
       const { draft, grid } = setup();
       const [id] = grid.api.importRows([ann]);
-      draft.update([{ id, firstName: 'Anne' }]);
+      await draft.update([{ id, firstName: 'Anne' }]);
       expect(statuses(draft)).toEqual(['Ready']);
     });
 
-    it('an agent cannot delete it and swap in an unmarked copy; a person can delete it', () => {
-      const { draft, tom, grid, personDeletes } = proposed();
+    it('an agent cannot delete it and swap in an unmarked copy; a person can delete it', async () => {
+      const { draft, tom, grid, personDeletes } = await proposed();
       expect(() => draft.remove([tom])).toThrow(/agent proposed/i);
       expect(grid.rows.value).toHaveLength(1);
       personDeletes([tom]);
@@ -135,23 +222,24 @@ describe('invite draft', () => {
     });
   });
 
-  it('an agent cannot delete a row that needs review; nothing is deleted', () => {
+  it('an agent cannot delete a row that needs review; nothing is deleted', async () => {
     const { draft, grid } = setup();
-    const ids = draft.add([ann, TOM_LINE]);
+    const ids = await draft.add([ann, TOM_LINE]);
     expect(() => draft.remove(ids)).toThrow(/need review/i);
     expect(grid.rows.value).toHaveLength(2);
   });
 
-  it('re-checks after a person deletes: the surviving duplicate becomes ready', () => {
+  it('re-checks after a person deletes: the surviving duplicate becomes ready', async () => {
     const { draft, grid, personDeletes } = setup();
     const [, second] = grid.api.importRows([ann, ann]);
+    await draft.settle();
     expect(statuses(draft)).toEqual(['Ready', 'Not ready']);
     personDeletes([second]);
     expect(statuses(draft)).toEqual(['Ready']);
   });
 
   describe('kept in its store', () => {
-    it('saves the rows and the agent-proposed ids after every write', () => {
+    it('saves the rows and the agent-proposed ids after every write', async () => {
       const store = memoryStore();
       const { draft, grid } = setup(store);
       const [annId, tom] = grid.api.importRows([ann, TOM_LINE]);
@@ -163,14 +251,14 @@ describe('invite draft', () => {
         agentProposed: [],
       });
 
-      draft.update([{ id: tom, ...tomFixed }]);
+      await draft.update([{ id: tom, ...tomFixed }]);
       expect(store.saved?.agentProposed).toEqual([tom]);
 
       draft.confirm(tom);
       expect(store.saved?.agentProposed).toEqual([]);
     });
 
-    it('restores with fresh ids; an agent-proposed row still blocks Send', () => {
+    it('restores with fresh ids; an agent-proposed row still blocks Send', async () => {
       const store = memoryStore({
         rows: [
           { id: 'old-ann', ...ann },
@@ -180,6 +268,7 @@ describe('invite draft', () => {
       });
       const { draft } = setup(store);
       draft.resume();
+      await draft.settle();
 
       const restored = draft.rows();
       expect(restored.map((r) => r.email)).toEqual([
@@ -189,11 +278,11 @@ describe('invite draft', () => {
       expect(restored.map((r) => r.id)).not.toContain('old-ann');
       expect(restored.map((r) => r.id)).not.toContain('old-tom');
       expect(statuses(draft)).toEqual(['Ready', 'Agent proposed']);
-      expect(draft.send()).toMatchObject({ saved: 0 });
+      expect(await draft.send()).toMatchObject({ saved: 0 });
       expect(store.saved?.agentProposed).toEqual([restored[1].id]);
 
       draft.confirm(restored[1].id);
-      expect(draft.send()).toEqual({ errors: [], saved: 2 });
+      expect(await draft.send()).toEqual({ errors: [], saved: 2 });
     });
 
     it('restores only once', () => {
@@ -237,7 +326,7 @@ describe('invite draft', () => {
       expect(draft.held.value?.mapping).toEqual(['email', null, null, null]);
     });
 
-    it('the agent proposes, a person applies, and the rows enter the draft', () => {
+    it('the agent proposes, a person applies, and the rows enter the draft', async () => {
       const { draft } = setup();
       draft.paste(PASTE, { autoMatch: true }, positional);
 
@@ -248,7 +337,7 @@ describe('invite draft', () => {
       draft.setMappingColumn(3, 'role');
       expect(draft.held.value?.agentColumns).toEqual([0, 1, 2]);
 
-      const outcome = draft.applyMapping();
+      const outcome = await draft.applyMapping();
       expect(outcome).toEqual({
         kind: 'added',
         added: 1,
@@ -305,9 +394,9 @@ describe('invite draft', () => {
   describe('importing a table', () => {
     const FILE = { file: 'people.xlsx' };
 
-    it('adds a table whose headers match, naming ignored columns and errors left', () => {
+    it('adds a table whose headers match, naming ignored columns and errors left', async () => {
       const { draft } = setup();
-      const outcome = draft.importTable(
+      const outcome = await draft.importTable(
         {
           headers: ['Email', 'First Name', 'Last Name', 'Role', 'Notes'],
           rows: [
@@ -329,9 +418,9 @@ describe('invite draft', () => {
       );
     });
 
-    it('holds a table missing a template column and adds nothing; Apply adds it', () => {
+    it('holds a table missing a template column and adds nothing; Apply adds it', async () => {
       const { draft } = setup();
-      const outcome = draft.importTable(
+      const outcome = await draft.importTable(
         {
           headers: ['Email', 'Given name', 'Surname', 'Access'],
           rows: [['cy@acme.com', 'Cy', 'Ng', 'Viewer']],
@@ -355,13 +444,16 @@ describe('invite draft', () => {
 
       draft.setMappingColumn(3, 'role');
       expect(draft.held.value?.problems).toEqual([]);
-      expect(draft.applyMapping()).toMatchObject({ kind: 'added', added: 1 });
+      expect(await draft.applyMapping()).toMatchObject({
+        kind: 'added',
+        added: 1,
+      });
       expect(draft.rows().map((r) => r.email)).toEqual(['cy@acme.com']);
     });
 
-    it('holds even a matching table, unmatched, when auto-match is off', () => {
+    it('holds even a matching table, unmatched, when auto-match is off', async () => {
       const { draft } = setup();
-      const outcome = draft.importTable(
+      const outcome = await draft.importTable(
         {
           headers: ['Email', 'First Name', 'Last Name', 'Role'],
           rows: [['ann@acme.com', 'Ann', 'Lee', 'Viewer']],

@@ -173,7 +173,7 @@ export function createInviteTools(
       outputSchema: jsonSchema(ReadRowsOutputSchema),
       annotations: { readOnlyHint: true },
       execute: async () => {
-        draft.check();
+        await draft.settle();
         return {
           rows: draft.rows(),
           ...result(),
@@ -190,7 +190,9 @@ export function createInviteTools(
       outputSchema: jsonSchema(AddRowsOutputSchema),
       annotations: { readOnlyHint: false },
       execute: async (args) => {
-        const added = draft.add(requireArray(args, 'rows').map(toDraftRow));
+        const added = await draft.add(
+          requireArray(args, 'rows').map(toDraftRow),
+        );
         return { added, ...result(added) } satisfies z.infer<
           typeof AddRowsOutputSchema
         >;
@@ -210,7 +212,7 @@ export function createInviteTools(
           id: String((r as Record<string, unknown>)?.id ?? ''),
           ...toDraftRow(r),
         }));
-        const { updated, missing } = draft.update(patches);
+        const { updated, missing } = await draft.update(patches);
         return {
           updated,
           missingIds: missing,
@@ -241,7 +243,7 @@ export function createInviteTools(
       inputSchema: jsonSchema(NoInputSchema),
       annotations: { readOnlyHint: true },
       execute: async () => {
-        draft.check();
+        await draft.settle();
         return result();
       },
     },

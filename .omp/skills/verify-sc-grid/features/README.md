@@ -6,8 +6,8 @@ Recipes for each user-facing feature of sc-grid. Launch, doctor, evidence and cl
 
 - A run launched by `control.sh launch`, with doctor passing and the tab `verify-sc-grid-<RUN_ID>` open on its `URL`.
 - `/invite-users` starts at `0 rows`. `/` starts at `10 rows` (the seeded compliance library).
-- Accounts that already exist (the invite page's mock directory): `jane.doe@acme.com`, `tom.lee@acme.com`, `admin@acme.com`.
-- Roles: `Account Admin`, `Assessment Manager`, `Responder`, `Viewer`. Groups: `Vietnam Suppliers`, `Bangladesh Suppliers`, `Apparel`, `Electronics`.
+- Accounts that already exist (seeded in the run's database, `server/migrations/0002_seed.ts`): `admin@acme.com`, `vn.lead@acme.com`, `ops@acme.com`, `jane.doe@acme.com`, `tom.lee@acme.com`. The page checks pasted emails against the server, so an existing-account error appears once the lookup answers.
+- The page signs in as `admin@acme.com`. Roles: `Account Admin`, `Assessment Manager`, `Responder`, `User Admin`, `Viewer`. Groups: `Apparel`, `Bangladesh Suppliers`, `Electronics`, `Vietnam Suppliers`.
 
 ## Driving conventions
 

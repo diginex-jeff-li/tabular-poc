@@ -1,10 +1,10 @@
-import { INVITE_VOCABULARY } from 'contracts';
 import { describe, expect, it } from 'vite-plus/test';
 import { needsReview, normalizeInviteRow } from './draftRow';
+import { TEST_VOCABULARY } from './testVocabulary';
 import type { InviteVocabulary } from 'contracts';
 
 const line = (text: string) =>
-  normalizeInviteRow({ id: 'r', email: text }, INVITE_VOCABULARY);
+  normalizeInviteRow({ id: 'r', email: text }, TEST_VOCABULARY);
 
 describe('normalizeInviteRow — cleaning a structured row', () => {
   it('trims, lowercases the email and spells role and groups canonically', () => {
@@ -18,7 +18,7 @@ describe('normalizeInviteRow — cleaning a structured row', () => {
           role: 'responder',
           groups: 'vietnam suppliers ;apparel',
         },
-        INVITE_VOCABULARY,
+        TEST_VOCABULARY,
       ),
     ).toEqual({
       id: 'r',
@@ -40,7 +40,7 @@ describe('normalizeInviteRow — cleaning a structured row', () => {
         role: 'Owner',
         groups: 'Mars',
       },
-      INVITE_VOCABULARY,
+      TEST_VOCABULARY,
     );
     expect(row).toMatchObject({ role: 'Owner', groups: 'Mars' });
   });
@@ -49,7 +49,7 @@ describe('normalizeInviteRow — cleaning a structured row', () => {
     const once = line(
       'Bo Chan bo@x.com assessment manager vietnam suppliers; apparel',
     );
-    expect(normalizeInviteRow(once, INVITE_VOCABULARY)).toEqual(once);
+    expect(normalizeInviteRow(once, TEST_VOCABULARY)).toEqual(once);
   });
 });
 
@@ -235,7 +235,7 @@ describe('normalizeInviteRow — splitting a whole line in one cell', () => {
   it.each(cases)('splits %j', (text, expected) => {
     const row = line(text);
     expect(row).toEqual({ id: 'r', ...expected });
-    expect(needsReview(row, INVITE_VOCABULARY)).toBe(false);
+    expect(needsReview(row, TEST_VOCABULARY)).toBe(false);
   });
 
   it.each([
@@ -248,7 +248,7 @@ describe('normalizeInviteRow — splitting a whole line in one cell', () => {
   ])('leaves the line as typed and needs review: %s', (_why, text) => {
     const row = line(text);
     expect(row).toEqual({ id: 'r', email: text.trim() });
-    expect(needsReview(row, INVITE_VOCABULARY)).toBe(true);
+    expect(needsReview(row, TEST_VOCABULARY)).toBe(true);
   });
 
   it('does not re-parse a row with more than one filled cell', () => {
@@ -258,21 +258,21 @@ describe('normalizeInviteRow — splitting a whole line in one cell', () => {
         email: 'Tom Lee tom@x.com',
         role: 'Viewer',
       },
-      INVITE_VOCABULARY,
+      TEST_VOCABULARY,
     );
     expect(row.email).toBe('tom lee tom@x.com');
-    expect(needsReview(row, INVITE_VOCABULARY)).toBe(false);
+    expect(needsReview(row, TEST_VOCABULARY)).toBe(false);
   });
 
   it('does not treat a single word as a line', () => {
     const row = line('ann@x.com');
     expect(row.email).toBe('ann@x.com');
-    expect(needsReview(row, INVITE_VOCABULARY)).toBe(false);
+    expect(needsReview(row, TEST_VOCABULARY)).toBe(false);
   });
 
   it('splits on a known role the inviter may not assign', () => {
     const viewerOnly: InviteVocabulary = {
-      ...INVITE_VOCABULARY,
+      ...TEST_VOCABULARY,
       assignable: { roles: ['Viewer'], groups: [] },
     };
     const row = normalizeInviteRow(

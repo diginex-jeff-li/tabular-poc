@@ -1,11 +1,12 @@
 import { useDataGrid } from 'composables/useDataGrid';
-import { INVITE_VOCABULARY } from 'contracts';
 import { normalizeInviteRow } from 'utils/draftRow';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { effectScope } from 'vue';
 import { z } from 'zod';
 import { createInviteTools } from './inviteAgentTools';
 import { createInviteDraft } from './inviteDraft';
+import { TEST_VOCABULARY } from './testVocabulary';
+import type { LookupTaken } from './inviteDraft';
 import type { EffectScope } from 'vue';
 
 // Tool contract only: names, schemas, argument handling and output shapes.
@@ -13,7 +14,17 @@ import type { EffectScope } from 'vue';
 // grid runs headless in its own scope, stopped after the test.
 const scopes: Array<EffectScope> = [];
 
-function setup() {
+/** The server's lookup, answering on a later task: jane.doe has an account. */
+const fakeLookup: LookupTaken = async (emails) => {
+  await new Promise((resolve) => {
+    setTimeout(resolve);
+  });
+  return emails
+    .filter((email) => email === 'jane.doe@acme.com')
+    .map((email) => ({ email, reason: 'member' as const }));
+};
+
+function setup(lookupTaken = fakeLookup) {
   const scope = effectScope();
   scopes.push(scope);
   const grid = scope.run(() =>
@@ -21,14 +32,15 @@ function setup() {
       data: [],
       columns: [],
       onSave: vi.fn(),
-      normalizeRow: (row) => normalizeInviteRow(row, INVITE_VOCABULARY),
+      normalizeRow: (row) => normalizeInviteRow(row, TEST_VOCABULARY),
+      onUserEdit: (ids) => draft.edited(ids),
     }),
   );
   const draft = createInviteDraft(() => grid.api, {
-    vocabulary: INVITE_VOCABULARY,
-    existingEmails: new Set(['jane.doe@acme.com']),
+    vocabulary: TEST_VOCABULARY,
+    lookupTaken,
   });
-  const tools = createInviteTools(draft, INVITE_VOCABULARY);
+  const tools = createInviteTools(draft, TEST_VOCABULARY);
   const call = (name: string, args: Record<string, unknown> = {}) =>
     tools.find((t) => t.name === name).execute(args) as Promise<
       Record<string, unknown>
@@ -147,6 +159,38 @@ describe('invite agent tools', () => {
         message: 'jane.doe@acme.com already has an account',
       },
     ]);
+  });
+
+  it.each(['validate', 'read_rows'])(
+    '%s waits for the lookup still running after a person pastes',
+    async (tool) => {
+      const { grid, call } = setup();
+      grid.api.importRows([person, { ...person, email: 'jane.doe@acme.com' }]);
+      const result = await call(tool);
+      expect(result.errors).toEqual([
+        {
+          id: grid.rows.value[1].id,
+          field: 'email',
+          message: 'jane.doe@acme.com already has an account',
+        },
+      ]);
+    },
+  );
+
+  it('add_rows still adds when the lookup fails, and says the account check did not run', async () => {
+    const { grid, call, draft } = setup(async () => {
+      throw new Error('offline');
+    });
+    const result = await call('add_rows', { rows: [person] });
+    expect(grid.rows.value).toHaveLength(1);
+    expect(result.errors).toEqual([
+      {
+        id: grid.rows.value[0].id,
+        field: 'email',
+        message: "Couldn't check whether a@acme.com already has an account",
+      },
+    ]);
+    expect(draft.rows()[0].status).toBe('Not ready');
   });
 
   it('acts as the agent: update_rows marks a resolved line, delete_rows is refused for it', async () => {

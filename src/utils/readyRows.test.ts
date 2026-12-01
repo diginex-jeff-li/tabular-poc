@@ -1,9 +1,19 @@
-import { INVITE_VOCABULARY } from 'contracts';
 import { describe, expect, it } from 'vite-plus/test';
 import { checkReadyRows } from './readyRows';
+import { TEST_VOCABULARY } from './testVocabulary';
+import type { EmailLookup } from './readyRows';
 import type { InviteVocabulary } from 'contracts';
 
-const existing = new Set(['jane.doe@acme.com']);
+// The server's answers; every other email is free.
+const ANSWERS: Record<string, EmailLookup> = {
+  'jane.doe@acme.com': 'member',
+  'tom.lee@acme.com': 'pending',
+  'cy@acme.com': 'failed',
+};
+const existing = {
+  get: (email: string) =>
+    email === 'bo@acme.com' ? undefined : (ANSWERS[email] ?? 'free'),
+};
 const noneProposed: ReadonlySet<string> = new Set();
 const row = (id: string, overrides: Record<string, unknown> = {}) => ({
   id,
@@ -27,7 +37,7 @@ describe('checkReadyRows', () => {
           groups: 'Apparel;Electronics ; Vietnam Suppliers',
         }),
       ],
-      INVITE_VOCABULARY,
+      TEST_VOCABULARY,
       existing,
       noneProposed,
     );
@@ -44,7 +54,7 @@ describe('checkReadyRows', () => {
         row(ID(1), { email: 'a@acme.com' }),
         row(ID(2), { email: ' A@ACME.com ' }),
       ],
-      INVITE_VOCABULARY,
+      TEST_VOCABULARY,
       existing,
       noneProposed,
     );
@@ -61,17 +71,31 @@ describe('checkReadyRows', () => {
     ]);
   });
 
-  it('flags emails that already have an account', () => {
+  it('flags emails the server has not cleared, worded by its answer', () => {
     const check = checkReadyRows(
-      [row(ID(1), { email: 'Jane.Doe@acme.com' })],
-      INVITE_VOCABULARY,
+      [
+        row(ID(1), { email: 'Jane.Doe@acme.com' }),
+        row(ID(2), { email: 'tom.lee@acme.com' }),
+        row(ID(3), { email: 'ann@acme.com' }),
+        row(ID(4), { email: 'bo@acme.com' }),
+        row(ID(5), { email: 'cy@acme.com' }),
+      ],
+      TEST_VOCABULARY,
       existing,
       noneProposed,
     );
-    expect(check.errors).toEqual([
-      expect.objectContaining({ rowId: ID(1), field: 'email' }),
+    expect(check.errors.map((e) => [e.rowId, e.field, e.message])).toEqual([
+      [ID(1), 'email', 'jane.doe@acme.com already has an account'],
+      [ID(2), 'email', 'tom.lee@acme.com already has a pending invitation'],
+      [
+        ID(5),
+        'email',
+        "Couldn't check whether cy@acme.com already has an account",
+      ],
     ]);
-    expect(check.statusOf(ID(1))).toBe('Not ready');
+    expect(check.statusOf(ID(3))).toBe('Ready');
+    // No answer yet: not ready, with no error to show.
+    expect(check.statusOf(ID(4))).toBe('Not ready');
   });
 
   it('flags the role and each unknown group name', () => {
@@ -83,7 +107,7 @@ describe('checkReadyRows', () => {
           groups: 'Apparel; Mars; Moon',
         }),
       ],
-      INVITE_VOCABULARY,
+      TEST_VOCABULARY,
       existing,
       noneProposed,
     );
@@ -100,7 +124,7 @@ describe('checkReadyRows', () => {
 
   it("a known role or group the inviter may not assign is not ready: You can't assign <name>", () => {
     const viewerOnly: InviteVocabulary = {
-      ...INVITE_VOCABULARY,
+      ...TEST_VOCABULARY,
       assignable: { roles: ['Viewer'], groups: ['Electronics'] },
     };
     const check = checkReadyRows(
@@ -123,7 +147,7 @@ describe('checkReadyRows', () => {
   it('reports a needs-review line once, on its cell, instead of field errors', () => {
     const check = checkReadyRows(
       [TOM_LINE],
-      INVITE_VOCABULARY,
+      TEST_VOCABULARY,
       existing,
       noneProposed,
     );
@@ -140,7 +164,7 @@ describe('checkReadyRows', () => {
   it('a row that needs review shows that before agent proposed', () => {
     const check = checkReadyRows(
       [TOM_LINE],
-      INVITE_VOCABULARY,
+      TEST_VOCABULARY,
       existing,
       new Set([ID(1)]),
     );
@@ -155,7 +179,7 @@ describe('checkReadyRows', () => {
   it('an otherwise valid agent-proposed row is not ready and blocks Send', () => {
     const check = checkReadyRows(
       [row(ID(1))],
-      INVITE_VOCABULARY,
+      TEST_VOCABULARY,
       existing,
       new Set([ID(1)]),
     );
@@ -172,7 +196,7 @@ describe('checkReadyRows', () => {
   it('an agent-proposed row still reports its field errors', () => {
     const check = checkReadyRows(
       [row(ID(1), { role: 'Owner' })],
-      INVITE_VOCABULARY,
+      TEST_VOCABULARY,
       existing,
       new Set([ID(1)]),
     );
@@ -181,7 +205,7 @@ describe('checkReadyRows', () => {
   });
 
   it('a row the check did not see is not ready', () => {
-    const check = checkReadyRows([], INVITE_VOCABULARY, existing, noneProposed);
+    const check = checkReadyRows([], TEST_VOCABULARY, existing, noneProposed);
     expect(check.statusOf(ID(1))).toBe('Not ready');
   });
 });

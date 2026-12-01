@@ -12,23 +12,10 @@ import { z } from 'zod';
  *   takes `groupIds[]`); one spreadsheet cell holds several groups.
  *   `parseInviteGroups` splits it.
  * Which names exist and which the inviter may assign is the
- * `InviteVocabulary`, not this schema. `grantableRoleIds` is out of scope.
+ * `InviteVocabulary` the server answers for the signed-in profile, not this
+ * schema. `grantableRoleIds` is out of scope.
  * SC15-706 does not define its template, so these columns are an assumption.
  */
-const INVITE_ROLES = [
-  'Account Admin',
-  'Assessment Manager',
-  'Responder',
-  'Viewer',
-] as const;
-
-const INVITE_GROUPS = [
-  'Vietnam Suppliers',
-  'Bangladesh Suppliers',
-  'Apparel',
-  'Electronics',
-] as const;
-
 const NamesSchema = z.array(z.string()).readonly();
 
 /**
@@ -48,14 +35,6 @@ export const InviteVocabularySchema = z.object({
   groupsColumn: z.boolean(),
 });
 export type InviteVocabulary = z.infer<typeof InviteVocabularySchema>;
-
-/** Until the server supplies it: every name known and assignable. */
-export const INVITE_VOCABULARY: InviteVocabulary = {
-  known: { roles: INVITE_ROLES, groups: INVITE_GROUPS },
-  assignable: { roles: INVITE_ROLES, groups: INVITE_GROUPS },
-  groupMemberRoles: INVITE_ROLES,
-  groupsColumn: true,
-};
 
 /** Split a "; "-separated groups cell into trimmed, non-empty names. */
 export function parseInviteGroups(value: unknown): Array<string> {

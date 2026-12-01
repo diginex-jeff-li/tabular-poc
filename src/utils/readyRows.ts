@@ -2,7 +2,7 @@ import { InviteRowSchema, parseInviteGroups } from 'contracts';
 import { needsReview } from 'utils/draftRow';
 import { fieldProblems } from 'utils/gridApi';
 import { z } from 'zod';
-import type { InviteVocabulary } from 'contracts';
+import type { InviteVocabulary, TakenEmail } from 'contracts';
 import type { FieldProblem, GridSaveError } from 'utils/gridApi';
 
 export const INVITE_ROW_STATUSES = [
@@ -13,8 +13,43 @@ export const INVITE_ROW_STATUSES = [
 ] as const;
 export type InviteRowStatus = (typeof INVITE_ROW_STATUSES)[number];
 
+/**
+ * What the server answered about an email: taken (as an account or a
+ * pending invitation), free, or the lookup failed. An email with no entry
+ * has no answer yet.
+ */
+export type EmailLookup = TakenEmail['reason'] | 'free' | 'failed';
+
+/** The key an email is checked and looked up by: trimmed, lower case. */
+export const emailKey = (value: unknown): string =>
+  typeof value === 'string' ? value.trim().toLowerCase() : '';
+
+/**
+ * Why an email blocks its row: taken, or its lookup failed. Null when it is
+ * free or has no answer yet (that row is not ready, but has no error).
+ */
+function lookupProblem(email: string, lookup: EmailLookup | undefined) {
+  switch (lookup) {
+    case 'member': {
+      return `${email} already has an account`;
+    }
+    case 'pending': {
+      return `${email} already has a pending invitation`;
+    }
+    case 'failed': {
+      return `Couldn't check whether ${email} already has an account`;
+    }
+    default: {
+      return null;
+    }
+  }
+}
+
 export interface ReadyRowCheck {
-  /** Everything that blocks Send; empty when every row is ready. */
+  /**
+   * Everything that blocks Send once every email has an answer; empty when
+   * every row is ready.
+   */
   errors: Array<GridSaveError>;
   /** A row id the check did not see has not passed it, so it is not ready. */
   statusOf: (rowId: string) => InviteRowStatus;
@@ -41,8 +76,9 @@ const outOfScope = (names: ReadonlyArray<string>) =>
  * - not ready: the row fails `InviteRowSchema` (email format, names), names
  *   a role or a group not in the vocabulary, or one the inviter may not
  *   assign (`You can't assign <name>`), repeats an email within the invite
- *   draft (case-insensitive), or uses an email that already belongs to a
- *   user in the organisation
+ *   draft (case-insensitive), or uses an email the server has not cleared
+ *   (`emailLookups`: taken as an account or a pending invitation, or the
+ *   lookup failed; with no answer yet the row is not ready but has no error)
  * - ready
  *
  * Values are trimmed first, as a spreadsheet import would. Errors carry
@@ -52,7 +88,7 @@ const outOfScope = (names: ReadonlyArray<string>) =>
 export function checkReadyRows(
   rows: ReadonlyArray<Record<string, unknown>>,
   vocabulary: InviteVocabulary,
-  existingEmails: ReadonlySet<string>,
+  emailLookups: Pick<ReadonlyMap<string, EmailLookup>, 'get'>,
   agentProposed: ReadonlySet<string>,
 ): ReadyRowCheck {
   const errors: Array<GridSaveError> = [];
@@ -110,18 +146,16 @@ export function checkReadyRows(
     if (!result.success) {
       problems.push(...fieldProblems(result.error));
     }
+    const emailValid = !problems.some((p) => p.field === 'email');
     problems.push(...groupProblems(candidate.groups));
 
-    const email =
-      typeof candidate.email === 'string' ? candidate.email.toLowerCase() : '';
+    const email = emailKey(candidate.email);
     if (!email) {
       return problems;
     }
-    if (existingEmails.has(email)) {
-      problems.push({
-        field: 'email',
-        message: `${email} already has an account`,
-      });
+    const taken = emailValid && lookupProblem(email, emailLookups.get(email));
+    if (taken) {
+      problems.push({ field: 'email', message: taken });
     }
     const first = firstRowByEmail.get(email);
     if (first === undefined) {
@@ -163,7 +197,14 @@ export function checkReadyRows(
         problems: [AGENT_PROPOSED, ...problems],
       };
     }
-    return { status: problems.length > 0 ? 'Not ready' : 'Ready', problems };
+    // Until the server answers for its email a row is not ready, with no
+    // error to show: the answer is on its way, and Send and the agent tools
+    // wait for it.
+    const answered = emailLookups.get(emailKey(raw.email)) !== undefined;
+    return {
+      status: problems.length > 0 || !answered ? 'Not ready' : 'Ready',
+      problems,
+    };
   }
 
   rows.forEach((raw, row) => {

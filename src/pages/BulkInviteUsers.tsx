@@ -22,27 +22,24 @@
  */
 import UAlert from '@nuxt/ui/components/Alert.vue';
 import UButton from '@nuxt/ui/components/Button.vue';
-import { useFileDialog, useObjectUrl } from '@vueuse/core';
+import { useAsyncState, useFileDialog, useObjectUrl } from '@vueuse/core';
 import ColumnMappingPanel from 'components/ColumnMappingPanel';
 import DataGrid from 'components/DataGrid';
 import { useAgentTools } from 'composables/useAgentTools';
 import { useInviteDraftStorage } from 'composables/useInviteDraftStorage';
-import { INVITE_VOCABULARY } from 'contracts';
 import { normalizeInviteRow } from 'utils/draftRow';
 import { createInviteTools } from 'utils/inviteAgentTools';
+import { fetchInviteOptions, lookupTaken } from 'utils/inviteApi';
 import { inviteColumns } from 'utils/inviteColumns';
 import { createInviteDraft, describeOutcome } from 'utils/inviteDraft';
 import { buildInviteWorkbook, readInviteWorkbook } from 'utils/inviteWorkbook';
 import { defineComponent, nextTick, ref, shallowRef, Transition } from 'vue';
+import type { InviteVocabulary } from 'contracts';
 import type { GridApi } from 'utils/gridApi';
-import type { VNode } from 'vue';
+import type { PropType, VNode } from 'vue';
 
-// Mock directory: these emails already have accounts in the organisation.
-const EXISTING_EMAILS: ReadonlySet<string> = new Set([
-  'jane.doe@acme.com',
-  'tom.lee@acme.com',
-  'admin@acme.com',
-]);
+// The signed-in profile: its vocabulary and lookups come from the server.
+const PROFILE_ID = 'admin@acme.com';
 
 const XLSX_TYPE =
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -55,11 +52,15 @@ const COMPACT_ALERT = {
   description: 'mt-0.5 text-xs text-muted',
 } as const;
 
-export default defineComponent({
-  name: 'BulkInviteUsers',
-  setup() {
+/** The invite draft and its grid, for one vocabulary. */
+const InviteWorkspace = defineComponent({
+  name: 'InviteWorkspace',
+  props: {
+    vocabulary: { type: Object as PropType<InviteVocabulary>, required: true },
+  },
+  setup(props) {
     let grid: GridApi | null = null;
-    const vocabulary = INVITE_VOCABULARY;
+    const { vocabulary } = props;
     const fileInput = ref<HTMLInputElement | null>(null);
     const notice = ref<string | null>(null);
     const autoMatch = ref(true);
@@ -69,7 +70,7 @@ export default defineComponent({
 
     const draft = createInviteDraft(() => grid, {
       vocabulary,
-      existingEmails: EXISTING_EMAILS,
+      lookupTaken: async (emails) => lookupTaken(PROFILE_ID, emails),
       // The draft survives a reload.
       store: useInviteDraftStorage(),
     });
@@ -90,9 +91,10 @@ export default defineComponent({
       return rows;
     }
 
-    function applyMapping() {
+    async function applyMapping() {
+      const outcome = draft.applyMapping();
       animatePanels.value = true;
-      notice.value = describeOutcome(draft.applyMapping(), 'mapping');
+      notice.value = describeOutcome(await outcome, 'mapping');
     }
 
     function discardMapping() {
@@ -117,7 +119,7 @@ export default defineComponent({
       const table = await readInviteWorkbook(await file.arrayBuffer());
       animatePanels.value = true;
       notice.value = describeOutcome(
-        draft.importTable(table, { autoMatch: autoMatch.value }),
+        await draft.importTable(table, { autoMatch: autoMatch.value }),
         { file: file.name },
       );
     }
@@ -265,5 +267,36 @@ export default defineComponent({
         </div>
       </div>
     );
+  },
+});
+
+export default defineComponent({
+  name: 'BulkInviteUsers',
+  setup() {
+    const options = useAsyncState(
+      async () => fetchInviteOptions(PROFILE_ID),
+      null,
+    );
+
+    return (): VNode => {
+      if (options.error.value) {
+        return (
+          <div class="p-4">
+            <UAlert
+              color="error"
+              variant="soft"
+              icon="i-lucide-circle-alert"
+              title="Couldn't load the invite options"
+              description={`Roles and groups for ${PROFILE_ID} did not load (${String(options.error.value)}). Reload the page to try again.`}
+            />
+          </div>
+        );
+      }
+      return options.state.value ? (
+        <InviteWorkspace vocabulary={options.state.value} />
+      ) : (
+        <p class="p-4 text-sm text-muted">Loading invite options…</p>
+      );
+    };
   },
 });

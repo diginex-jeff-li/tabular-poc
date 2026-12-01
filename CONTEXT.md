@@ -17,7 +17,7 @@ One row of the invite draft; each cell holds any text, and the row has exactly t
 _Avoid_: raw row, staging row
 
 **Ready row**:
-A draft row that passes every send check: format, known role and groups, unique email in the draft, and no existing account.
+A draft row that passes every send check: format, a role and groups the inviter may assign, unique email in the draft, and no existing account or pending invitation (the server's answer for the email).
 _Avoid_: valid row, clean row
 
 **Needs review**:
@@ -35,3 +35,7 @@ _Avoid_: staging, raw paste
 **Column mapping**:
 Which column of a pasted or imported table fills which template column, or is ignored.
 _Avoid_: header map, field map
+
+**Vocabulary**:
+The role and group names an invite draft works with, loaded from the server for the signed-in profile. It holds two lists: the known names (every role and group that exists), which decide how a pasted line splits into columns, and the assignable choices (what this inviter may grant), which the grid's choices, the Excel template, the agent tools and the ready-row check offer and enforce. A known name that is not assignable makes its row not ready; it is never dropped.
+_Avoid_: options, lookup lists, enums

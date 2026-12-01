@@ -6,16 +6,16 @@ import {
   tableMapping,
 } from 'utils/columnMapping';
 import { draftFields, needsReview } from 'utils/draftRow';
-import { checkReadyRows } from 'utils/readyRows';
+import { checkReadyRows, emailKey } from 'utils/readyRows';
 import { shallowRef } from 'vue';
-import type { InviteField, InviteVocabulary } from 'contracts';
+import type { InviteField, InviteVocabulary, TakenEmail } from 'contracts';
 import type {
   ColumnMapping,
   TableMapping,
   UnmappedTable,
 } from 'utils/columnMapping';
 import type { GridApi, GridSaveError, GridSaveResponse } from 'utils/gridApi';
-import type { InviteRowStatus } from 'utils/readyRows';
+import type { EmailLookup, InviteRowStatus } from 'utils/readyRows';
 import type { ShallowRef } from 'vue';
 
 /**
@@ -46,6 +46,11 @@ import type { ShallowRef } from 'vue';
  * - a paste or an imported table whose columns don't match is held as an
  *   unmapped table; the agent may propose a column mapping, only a person
  *   applies it
+ * - every email in the draft is looked up on the server once
+ *   (`lookupTaken`); until the answer arrives, or when the lookup fails,
+ *   the row is not ready. A person's write is checked at once and again when
+ *   the answer arrives; the agent's writes and a person's table wait for the
+ *   answer first, and `settle` waits for every lookup still running
  * - Send passes only when every row is ready
  */
 
@@ -117,21 +122,31 @@ export interface InviteDraftStore {
   save(rows: Array<Row>, agentProposed: Array<string>): void;
 }
 
+/** The server's lookup: which of these emails (at most 2,000) are taken. */
+export type LookupTaken = (emails: Array<string>) => Promise<Array<TakenEmail>>;
+
+const LOOKUP_LIMIT = 2000;
+
+const emailsOf = (rows: ReadonlyArray<Row>) =>
+  rows.map((row) => emailKey(row.email));
+
 export function createInviteDraft(
   grid: () => GridApi | null,
   {
     vocabulary,
-    existingEmails,
+    lookupTaken,
     store,
   }: {
     vocabulary: InviteVocabulary;
-    existingEmails: ReadonlySet<string>;
+    lookupTaken: LookupTaken;
     store?: InviteDraftStore;
   },
 ) {
   let pending = store?.restored ?? null;
   const agentProposed = new Set<string>();
-  let checked = checkReadyRows([], vocabulary, existingEmails, agentProposed);
+  const emailLookups = new Map<string, EmailLookup>();
+  const lookups = new Map<string, Promise<void>>();
+  let checked = checkReadyRows([], vocabulary, emailLookups, agentProposed);
   const held: ShallowRef<HeldTable | null> = shallowRef(null);
 
   const api = (): GridApi => {
@@ -146,7 +161,8 @@ export function createInviteDraft(
       .getRows()
       .find((r) => r.id === id);
 
-  function check(): Array<GridSaveError> {
+  /** Checks every row against what the server has answered so far, and repaints. */
+  function paint(): Array<GridSaveError> {
     const g = grid();
     if (!g) {
       return checked.errors;
@@ -154,12 +170,84 @@ export function createInviteDraft(
     checked = checkReadyRows(
       g.getRows(),
       vocabulary,
-      existingEmails,
+      emailLookups,
       agentProposed,
     );
     g.showErrors(checked.errors);
     store?.save(g.getRows(), [...agentProposed]);
     return checked.errors;
+  }
+
+  async function answer(emails: Array<string>): Promise<void> {
+    try {
+      const taken = await lookupTaken(emails);
+      for (const email of emails) {
+        emailLookups.set(email, 'free');
+      }
+      for (const { email, reason } of taken) {
+        emailLookups.set(emailKey(email), reason);
+      }
+    } catch {
+      for (const email of emails) {
+        emailLookups.set(email, 'failed');
+      }
+    }
+    for (const email of emails) {
+      lookups.delete(email);
+    }
+    paint();
+  }
+
+  /**
+   * Asks the server about the emails it has not answered (or whose lookup
+   * failed), and resolves once every one of them has an answer or failed.
+   */
+  async function lookUp(emails: Iterable<string>): Promise<void> {
+    const waits = new Set<Promise<void>>();
+    const unseen = new Set<string>();
+    for (const email of emails) {
+      const running = lookups.get(email);
+      if (running !== undefined) {
+        waits.add(running);
+      } else if (email) {
+        const answered = emailLookups.get(email);
+        if (answered === undefined || answered === 'failed') {
+          unseen.add(email);
+        }
+      }
+    }
+    const asked = [...unseen];
+    for (let i = 0; i < asked.length; i += LOOKUP_LIMIT) {
+      const chunk = asked.slice(i, i + LOOKUP_LIMIT);
+      for (const email of chunk) {
+        emailLookups.delete(email);
+      }
+      const request = answer(chunk);
+      for (const email of chunk) {
+        lookups.set(email, request);
+      }
+      waits.add(request);
+    }
+    await Promise.all(waits);
+  }
+
+  /** Checks and repaints now; asks about new emails and checks again on the answer. */
+  function check(): Array<GridSaveError> {
+    const errors = paint();
+    const g = grid();
+    if (g) {
+      void lookUp(emailsOf(g.getRows()));
+    }
+    return errors;
+  }
+
+  /** Waits for every email in the draft to be answered, then checks. */
+  async function settle(): Promise<Array<GridSaveError>> {
+    const g = grid();
+    if (g) {
+      await lookUp(emailsOf(g.getRows()));
+    }
+    return paint();
   }
 
   function status(row: Row): InviteRowStatus {
@@ -176,18 +264,27 @@ export function createInviteDraft(
       }));
   }
 
-  /** The agent appends rows. */
-  function add(newRows: Array<Row>): Array<string> {
+  /** The agent appends rows, once the server has answered for their emails. */
+  async function add(newRows: Array<Row>): Promise<Array<string>> {
+    await lookUp(emailsOf(newRows));
     const ids = api().addRows(newRows);
     check();
     return ids;
   }
 
-  /** The agent patches rows; resolving a needs-review row makes it agent proposed. */
-  function update(patches: Array<{ id: string } & Row>): {
+  /**
+   * The agent patches rows, once the server has answered for their emails;
+   * resolving a needs-review row makes it agent proposed.
+   */
+  async function update(patches: Array<{ id: string } & Row>): Promise<{
     updated: Array<string>;
     missing: Array<string>;
-  } {
+  }> {
+    await lookUp(
+      patches.map((p) =>
+        emailKey('email' in p ? p.email : rowById(p.id)?.email),
+      ),
+    );
     const wasReview = new Set(
       patches.flatMap((p) => {
         const row = rowById(p.id);
@@ -271,8 +368,15 @@ export function createInviteDraft(
     return { kind: 'held' };
   }
 
-  /** A person's table enters the draft as one undo step. */
-  function insert(newRows: Array<Row>, ignored: Array<string>): TableOutcome {
+  /**
+   * A person's table enters the draft as one undo step, once the server has
+   * answered for its emails (so the outcome counts every error).
+   */
+  async function insert(
+    newRows: Array<Row>,
+    ignored: Array<string>,
+  ): Promise<TableOutcome> {
+    await lookUp(emailsOf(newRows));
     api().importRows(newRows);
     return {
       kind: 'added',
@@ -309,10 +413,10 @@ export function createInviteDraft(
   }
 
   /** A person imports a table (an Excel file): it enters the draft, or is held. */
-  function importTable(
+  async function importTable(
     table: UnmappedTable,
     { autoMatch }: { autoMatch: boolean },
-  ): TableOutcome {
+  ): Promise<TableOutcome> {
     const plan = planTable(table, { autoMatch });
     return plan.kind === 'hold' ? hold(plan) : insert(plan.rows, plan.ignored);
   }
@@ -358,8 +462,11 @@ export function createInviteDraft(
     };
   }
 
-  /** A person applies the mapping: the held table's rows enter the draft. */
-  function applyMapping(): TableOutcome {
+  /**
+   * A person applies the mapping: the held table's rows enter the draft.
+   * An incomplete mapping throws at once.
+   */
+  function applyMapping(): Promise<TableOutcome> {
     const { table, mapping, problems } = heldOrThrow();
     if (problems.length > 0) {
       throw new Error(problems.join('; '));
@@ -374,8 +481,8 @@ export function createInviteDraft(
   }
 
   /** Send gate: every row must be ready. Nothing is sent (prototype). */
-  function send(): GridSaveResponse {
-    const blocking = check();
+  async function send(): Promise<GridSaveResponse> {
+    const blocking = await settle();
     const count = grid()?.getRows().length ?? 0;
     return blocking.length > 0
       ? { errors: blocking, saved: 0 }
@@ -387,7 +494,7 @@ export function createInviteDraft(
     errors: () => checked.errors,
     status,
     rows,
-    check,
+    settle,
     add,
     update,
     remove,

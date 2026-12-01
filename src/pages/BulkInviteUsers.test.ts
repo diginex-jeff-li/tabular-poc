@@ -1,9 +1,16 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { useGridLayout } from 'components/DataGrid/testLayout';
-import { INVITE_VOCABULARY } from 'contracts';
 import ExcelJS from 'exceljs';
 import { buildInviteWorkbook } from 'utils/inviteWorkbook';
-import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
+import { TEST_VOCABULARY } from 'utils/testVocabulary';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vite-plus/test';
 import BulkInviteUsers from './BulkInviteUsers';
 import type { VueWrapper } from '@vue/test-utils';
 
@@ -15,23 +22,53 @@ useGridLayout();
 
 let wrapper: VueWrapper | null = null;
 
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+
+/** The API: the vocabulary, and jane.doe@acme.com has an account. */
+const server = vi.fn(async (url: string, init?: RequestInit) => {
+  if (url === '/api/me/invite-options') {
+    return json(TEST_VOCABULARY);
+  }
+  const { emails } = JSON.parse(String(init?.body)) as {
+    emails: Array<string>;
+  };
+  return json(
+    emails
+      .filter((email) => email === 'jane.doe@acme.com')
+      .map((email) => ({ email, reason: 'member' })),
+  );
+});
+
+beforeEach(() => {
+  vi.stubGlobal('fetch', server);
+});
+
 afterEach(() => {
   wrapper?.unmount();
   wrapper = null;
   document.body.innerHTML = '';
   // The page keeps its draft in localStorage; each test starts empty.
   localStorage.clear();
+  vi.unstubAllGlobals();
+  server.mockClear();
 });
 
 async function mountPage() {
   wrapper = mount(BulkInviteUsers, { attachTo: document.body });
-  // Agent tools and the grid's root listeners attach after mount.
+  // The vocabulary loads, then the grid mounts; agent tools and the grid's
+  // root listeners attach after that.
+  const agent = await vi.waitFor(() => {
+    if (!('scInvite' in window)) {
+      throw new Error('Agent tools are not registered on window');
+    }
+    // Shape set by useAgentTools.
+    return window.scInvite as Bridge;
+  });
   await flushPromises();
-  if (!('scInvite' in window)) {
-    throw new Error('Agent tools are not registered on window');
-  }
-  // Shape set by useAgentTools.
-  const agent = window.scInvite as Bridge;
   return { w: wrapper, agent };
 }
 
@@ -112,7 +149,7 @@ describe('BulkInviteUsers', () => {
 
   it('imports an .xlsx through the hidden file input', async () => {
     const { w } = await mountPage();
-    const data = await buildInviteWorkbook(INVITE_VOCABULARY, [
+    const data = await buildInviteWorkbook(TEST_VOCABULARY, [
       {
         email: 'cy@acme.com',
         firstName: 'Cy',
@@ -219,7 +256,7 @@ describe('BulkInviteUsers undo', () => {
   it('undoes an .xlsx import in one step and keeps the undo steps before it', async () => {
     const { w } = await mountPage();
     await paste(w, 'bo@acme.com\tBo\tKim\tViewer');
-    const data = await buildInviteWorkbook(INVITE_VOCABULARY, [
+    const data = await buildInviteWorkbook(TEST_VOCABULARY, [
       {
         email: 'cy@acme.com',
         firstName: 'Cy',
@@ -321,5 +358,28 @@ describe('BulkInviteUsers draft in localStorage', () => {
     localStorage.setItem('sc.invite-users.draft', raw);
     const { w } = await mountPage();
     expect(emails(w)).toEqual([]);
+  });
+});
+
+describe('BulkInviteUsers and the server', () => {
+  it("loads admin@acme.com's vocabulary, and the server says which emails are taken", async () => {
+    const { w } = await mountPage();
+    expect(server).toHaveBeenCalledWith('/api/me/invite-options', {
+      headers: { 'x-profile-id': 'admin@acme.com' },
+    });
+
+    await paste(w, 'jane.doe@acme.com\tJane\tDoe\tViewer');
+    expect(w.find('[data-col-id="status"]').text()).toBe('Not ready');
+    expect(w.html()).toContain('jane.doe@acme.com already has an account');
+  });
+
+  it('shows a load error in place of the grid when the vocabulary does not load', async () => {
+    server.mockResolvedValueOnce(json({ message: 'Internal error' }, 500));
+    wrapper = mount(BulkInviteUsers, { attachTo: document.body });
+    await vi.waitFor(() =>
+      expect(wrapper?.text()).toContain("Couldn't load the invite options"),
+    );
+    expect(wrapper.text()).toContain('500 Internal error');
+    expect(wrapper.find('[role="grid"]').exists()).toBe(false);
   });
 });

@@ -1,7 +1,7 @@
-import { INVITE_VOCABULARY } from 'contracts';
 import ExcelJS from 'exceljs';
 import { describe, expect, it } from 'vite-plus/test';
 import { buildInviteWorkbook, readInviteWorkbook } from './inviteWorkbook';
+import { TEST_VOCABULARY } from './testVocabulary';
 
 async function load(data: ArrayBuffer) {
   const workbook = new ExcelJS.Workbook();
@@ -12,7 +12,7 @@ async function load(data: ArrayBuffer) {
 describe('buildInviteWorkbook', () => {
   it('notes each header with its rules and validates only the Role column', async () => {
     const sheet = (
-      await load(await buildInviteWorkbook(INVITE_VOCABULARY))
+      await load(await buildInviteWorkbook(TEST_VOCABULARY))
     ).getWorksheet('Invites');
 
     const noteText = (address: string) => {
@@ -61,7 +61,7 @@ describe('buildInviteWorkbook', () => {
     ];
     expect(
       await readInviteWorkbook(
-        await buildInviteWorkbook(INVITE_VOCABULARY, rows),
+        await buildInviteWorkbook(TEST_VOCABULARY, rows),
       ),
     ).toEqual({
       headers: ['Email', 'First Name', 'Last Name', 'Role', 'Groups'],
