@@ -268,6 +268,25 @@ describe('DataGrid editing', () => {
     expect(cell(w, 'r1', 'risk').text()).toBe('Medium');
     expect(onUserEdit).toHaveBeenCalledWith(['r1']);
   });
+
+  it('commits a choice picked into an empty cell', async () => {
+    const onUserEdit = vi.fn();
+    const { wrapper: w } = await mountGrid(undefined, { onUserEdit });
+    await button(w, 'Add Row')?.trigger('click');
+    await flushPromises();
+    const [added] = onUserEdit.mock.lastCall?.[0] ?? [];
+    expect(cell(w, added, 'risk').text()).toBe('');
+
+    await cell(w, added, 'risk').trigger('dblclick');
+    await flushPromises();
+    const medium = [...document.body.querySelectorAll('[role="option"]')].find(
+      (o) => o.textContent?.trim() === 'Medium',
+    ) as HTMLElement;
+    medium.click();
+    await flushPromises();
+
+    expect(cell(w, added, 'risk').text()).toBe('Medium');
+  });
 });
 
 describe('DataGrid selection', () => {
